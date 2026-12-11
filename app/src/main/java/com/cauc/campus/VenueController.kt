@@ -1,0 +1,162 @@
+package com.cauc.campus
+
+import android.content.Context
+import com.cauc.campus.data.SchoolClient
+import com.cauc.campus.data.SchoolException
+import com.cauc.campus.data.VenueApi
+import com.cauc.campus.data.VenueCampus
+import com.cauc.campus.data.VenueOrder
+import com.cauc.campus.data.VenueOrderDetail
+import com.cauc.campus.data.VenuePlace
+import com.cauc.campus.data.VenueQr
+import com.cauc.campus.data.VenueSelection
+import com.cauc.campus.data.formatBeijing
+import com.cauc.campus.venue.VenueCalendar
+import com.cauc.campus.venue.VenueTasks
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+internal data class VenueState(
+    val date: String = formatBeijing(System.currentTimeMillis(), "yyyy-MM-dd"),
+    val campuses: List<VenueCampus> = emptyList(), val campus: VenueCampus? = null,
+    val places: List<VenuePlace> = emptyList(), val selected: VenueSelection? = null,
+    val phone: String = "", val busy: Boolean = false, val message: String? = null,
+    val task: String = "", val taskPending: Boolean = false, val taskRunning: Boolean = false,
+    val orderCheckRequired: Boolean = false,
+    val ordersPage: Boolean = false, val archived: Boolean = false, val orders: List<VenueOrder> = emptyList(),
+    val page: Int = 0, val hasMore: Boolean = false, val detail: VenueOrderDetail? = null,
+    val codes: List<VenueQr>? = null,
+)
+
+internal class VenueController(private val context: Context, private val school: SchoolClient, private val sid: String,
+    private val scope: CoroutineScope, initialOrdersPage: Boolean = false) {
+    val isDemo = school.isDemo
+    private val api: VenueApi = school.venueApi()
+    private val mutable = MutableStateFlow(VenueState(phone = if (isDemo) "13800000000" else VenueTasks.phone(context, sid)))
+    val state = mutable.asStateFlow()
+
+    init { refreshTask(); if (initialOrdersPage) openOrders() else loadCampuses() }
+
+    private fun <T> request(block: () -> T, onSuccess: (T) -> Unit) {
+        if (state.value.busy) return
+        mutable.update { it.copy(busy = true, message = null) }
+        scope.launch {
+            try { onSuccess(withContext(Dispatchers.IO) { block() }) }
+            catch (e: Exception) { mutable.update { it.copy(message = when (e) {
+                is SchoolException, is IllegalArgumentException, is IllegalStateException -> e.message ?: "操作失败，请重试"
+                else -> "无法连接场馆系统，请检查网络后重试"
+            }) } }
+            finally { mutable.update { it.copy(busy = false) } }
+        }
+    }
+
+    fun loadCampuses() = request({ api.campuses() }) { campuses ->
+        val campus = campuses.firstOrNull()
+        mutable.update { it.copy(campuses = campuses, campus = campus, message = if (campus == null) "暂无羽毛球场馆" else null) }
+        if (campus != null) scope.launch { while (state.value.busy) kotlinx.coroutines.yield(); refresh() }
+    }
+    fun campus(value: VenueCampus) {
+        if (state.value.busy) return
+        mutable.update { it.copy(campus = value, places = emptyList(), selected = null) }
+        refresh()
+    }
+    fun date(value: String) {
+        if (state.value.busy) return
+        mutable.update { it.copy(date = value, places = emptyList(), selected = null) }
+        refresh()
+    }
+    fun refresh() {
+        val current = state.value
+        val campus = current.campus ?: run { loadCampuses(); return }
+        request({ api.availability(campus, current.date) }) { places -> mutable.update { it.copy(places = places, selected = null) } }
+    }
+    fun select(value: VenueSelection) {
+        if (state.value.busy || (!value.slot.bookable && !value.slot.schedulable)) return
+        mutable.update { it.copy(selected = if (it.selected == value) null else value, message = null) }
+    }
+    fun phone(value: String) = mutable.update { it.copy(phone = value) }
+    fun submit(scheduled: Boolean, runTime: String, calendar: Boolean) {
+        val current = state.value
+        val selection = current.selected ?: return
+        if (!isDemo && VenueTasks.orderCheckRequired(context, sid)) { mutable.update { it.copy(orderCheckRequired = true, message = "预约结果待确认，请先查看我的预约") }; return }
+        val phone = current.phone.trim()
+        if (!phone.matches(Regex("1[0-9]{10}"))) { mutable.update { it.copy(message = "请输入有效的联系电话") }; return }
+        if (scheduled && !selection.slot.schedulable || !scheduled && !selection.slot.bookable) return
+        val booking = selection.json().put("sid", sid).put("calendar", calendar)
+        if (isDemo && scheduled) {
+            val job = booking.put("runTime", runTime)
+            val validation = runCatching { com.cauc.campus.data.venueTrigger(job, System.currentTimeMillis()) }
+            mutable.update { it.copy(message = validation.exceptionOrNull()?.message ?: "演示定时预约已设置，不会实际执行",
+                task = if (validation.isSuccess) "演示任务 · ${selection.date} $runTime · ${selection.court.name}" else it.task,
+                taskPending = validation.isSuccess || it.taskPending, selected = if (validation.isSuccess) null else it.selected) }
+            return
+        }
+        request({
+            if (!isDemo) VenueTasks.rememberPhone(context, sid, phone)
+            if (scheduled) {
+                booking.put("runTime", runTime)
+                VenueTasks.schedule(context, booking, JSONObject().put("phone", phone).put("session", school.venueSession()).put("venueToken", api.savedToken()))
+                "定时预约已设置"
+            } else {
+                val result = api.book(booking, phone)
+                if (!isDemo && result.status == "uncertain") VenueTasks.requireOrderCheck(context, sid)
+                if (!isDemo && result.status == "success" && calendar && !VenueCalendar.add(context, booking, result)) "预约成功，未能添加到日历"
+                else result.message
+            }
+        }) { message -> mutable.update { it.copy(message = message, selected = null) }; refreshTask() }
+    }
+    fun refreshTask() {
+        if (isDemo) return
+        val task = runCatching { VenueTasks.status(context, sid) }.getOrNull() ?: return
+        val status = task.optString("status")
+        val description = if (status.isBlank()) "" else "${task.optString("venue")} · ${task.optString("court")}\n${task.optString("date")} ${task.optString("start")}–${task.optString("end")}\n北京时间 ${task.optString("runTime")} · ${task.optString("message")}" 
+        mutable.update { it.copy(task = description, taskPending = status == "pending", taskRunning = status == "running",
+            orderCheckRequired = VenueTasks.orderCheckRequired(context, sid)) }
+    }
+    fun cancelTask() {
+        if (isDemo) { mutable.update { it.copy(task = "", taskPending = false, message = "演示定时预约已取消") }; return }
+        runCatching { VenueTasks.cancel(context, sid) }.onFailure { mutable.update { state -> state.copy(message = "无法取消定时预约") } }
+        refreshTask()
+    }
+    fun openOrders(archived: Boolean = false) {
+        if (state.value.busy) return
+        mutable.update { it.copy(ordersPage = true, archived = archived, orders = emptyList(), page = 0, detail = null, codes = null, message = null) }
+        loadOrders()
+    }
+    fun loadOrders() {
+        val current = state.value
+        val page = current.page + 1
+        request({ api.orders(page, current.archived) }) { (orders, more) ->
+            if (!isDemo && !current.archived && page == 1) VenueTasks.clearOrderCheck(context, sid)
+            mutable.update { it.copy(orders = it.orders + orders, page = page, hasMore = more,
+                orderCheckRequired = !isDemo && VenueTasks.orderCheckRequired(context, sid)) }
+        }
+    }
+    fun detail(order: VenueOrder) = request({ api.orderDetail(order) }) { detail -> mutable.update { it.copy(detail = detail, codes = null) } }
+    fun closeDetail() = mutable.update { it.copy(detail = null, codes = null, message = null) }
+    fun closeOrders() {
+        mutable.update { it.copy(ordersPage = false, detail = null, codes = null, message = null) }
+        refreshTask()
+    }
+    fun codes() {
+        val detail = state.value.detail ?: return
+        request({ api.checkInCodes(detail.order.id) }) { codes -> mutable.update { it.copy(codes = codes) } }
+    }
+    fun cancelOrder() {
+        val order = state.value.detail?.order ?: return
+        request({
+            val result = api.cancel(order)
+            if (!isDemo && result.status == "success") VenueCalendar.remove(context, result.code)
+            result
+        }) { result ->
+            mutable.update { it.copy(message = result.message, detail = if (result.status == "success") null else it.detail) }
+            if (result.status == "success") scope.launch { while (state.value.busy) kotlinx.coroutines.yield(); openOrders(state.value.archived) }
+        }
+    }
+}
