@@ -52,4 +52,4 @@ sh ./gradlew :app:testDebugUnitTest :app:lintDebug
 
 ## 许可
 
-本仓库的 [LICENSE](LICENSE) 文件为 Apache License 2.0。原项目采用 GNU GPL v3.0。
+本项目遵循 GNU GPL v3.0 协议。
