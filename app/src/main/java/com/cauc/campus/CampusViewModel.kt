@@ -197,7 +197,7 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     }
     fun openHomeSettings() = mutableState.update { it.copy(homeSettingsPage = true, networkPage = false, academicPage = null, electricityPage = false, cardPage = false, venuePage = false, choosingRoom = false) }
     fun openAcademic(page: AcademicPage) {
-        if (state.value.studentType != StudentType.UNDERGRADUATE || state.value.busy) return
+        if (state.value.busy || state.value.studentType == StudentType.POSTGRADUATE && page != AcademicPage.COURSES) return
         mutableState.update { it.copy(academicPage = page, homeSettingsPage = false, networkPage = false,
             electricityPage = false, cardPage = false, venuePage = false, choosingRoom = false, message = null) }
     }

@@ -2,6 +2,7 @@ package com.cauc.campus
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -10,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.cauc.campus.data.HttpResponse
 import com.cauc.campus.data.SchoolClient
 import com.cauc.campus.data.SchoolTransport
+import com.cauc.campus.data.VenueSport
 import com.cauc.campus.data.formatBeijing
 import com.cauc.campus.ui.theme.CampusTheme
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +21,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.runner.RunWith
 import java.net.URI
 
@@ -52,6 +57,53 @@ class VenueScreenTest {
         compose.waitUntil(15_000) { controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
         compose.onNodeWithText("可预约").performScrollTo().assertIsDisplayed()
     }
+
+    @Test fun gymSwitchShowsRemainingPlacesAndKeepsTheChosenDate() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fake = ScreenSchool()
+        val school = SchoolClient.fromVenueSession(JSONObject().put("portalToken", "test"), fake)
+        val controller = VenueController(context, school, "screen-test", CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+        compose.setContent { CampusTheme { VenueScreen(controller) } }
+        compose.waitUntil(15_000) { controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
+        val tomorrow = formatBeijing(System.currentTimeMillis() + 86_400_000L, "yyyy-MM-dd")
+        compose.runOnIdle { controller.date(tomorrow) }
+        compose.waitUntil(15_000) { controller.state.value.date == tomorrow && !controller.state.value.busy }
+        compose.onNodeWithText("可预约").performScrollTo().performClick()
+        compose.onNodeWithText("健身房").performScrollTo().performClick()
+        compose.waitUntil(15_000) { controller.state.value.sport == VenueSport.GYM && controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
+        assertEquals(tomorrow, controller.state.value.date)
+        assertNull(controller.state.value.selected)
+        compose.onNodeWithText("可预约 · 余17名").performScrollTo().performClick()
+        compose.onNodeWithText("已选：南院健身房", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("已约满").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("宁河校区").performScrollTo().performClick()
+        compose.waitUntil(15_000) { controller.state.value.campus?.name == "宁河校区" && controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
+        compose.onNodeWithText("宁河校区健身房").performScrollTo().assertIsDisplayed()
+        assertNull(controller.state.value.selected)
+        assertEquals(tomorrow, controller.state.value.date)
+        compose.onNodeWithText("羽毛球").performScrollTo().performClick()
+        compose.waitUntil(15_000) { controller.state.value.sport == VenueSport.BADMINTON && !controller.state.value.busy }
+        assertEquals("东丽校区", controller.state.value.campus?.name)
+    }
+
+    @Test fun demoGymCanScheduleASelectedSession() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val controller = VenueController(context, SchoolClient.demo(), "demo", CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+        compose.setContent { CampusTheme { VenueScreen(controller) } }
+        compose.waitUntil(15_000) { controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
+        val tomorrow = formatBeijing(System.currentTimeMillis() + 86_400_000L, "yyyy-MM-dd")
+        compose.runOnIdle { controller.date(tomorrow) }
+        compose.waitUntil(15_000) { controller.state.value.date == tomorrow && !controller.state.value.busy }
+        compose.onNodeWithText("健身房").performScrollTo().performClick()
+        compose.waitUntil(15_000) { controller.state.value.sport == VenueSport.GYM && controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
+        compose.onAllNodesWithText("未开放 · 余50名")[0].performScrollTo().performClick()
+        compose.onNodeWithText("定时预约").performScrollTo().performClick()
+        compose.onNodeWithText("确认定时预约").performClick()
+        compose.onNodeWithText("演示定时预约已设置，不会实际执行").performScrollTo().assertIsDisplayed()
+        assertTrue(controller.state.value.taskPending)
+        assertTrue(controller.state.value.task.contains("南院健身房"))
+        assertNull(controller.state.value.selected)
+    }
 }
 
 private class ScreenSchool(var failFirstGroups: Boolean = false) : SchoolTransport {
@@ -65,18 +117,36 @@ private class ScreenSchool(var failFirstGroups: Boolean = false) : SchoolTranspo
             failFirstGroups = false
             return HttpResponse(200, JSONObject().put("code", 1).put("msg", "请重试").toString(), emptyMap())
         }
-        fun slot(type: Int) = JSONObject().put("id", 5).put("spanBeginTime", "23:00:00").put("spanEndTime", "23:59:59")
+        fun slot(type: Int, remaining: Int = 1) = JSONObject().put("id", 5).put("spanBeginTime", "23:00:00").put("spanEndTime", "23:59:59")
             .put("YYTime", "2020-01-01 07:00:00").put("isDisabled", 1).put("orderType", type).put("bookingType", "1")
-            .put("placeApacityNO", 1).put("syCount", 1).put("price", 0).put("paymentMode", 0).put("isSelSeat", 0)
+            .put("placeApacityNO", remaining).put("syCount", 20).put("price", 0).put("paymentMode", 0).put("isSelSeat", 0)
+        val params = JSONObject(body ?: "{}")
         val value = when (action) {
             "Login/HXLogin" -> JSONObject().put("data", JSONObject().put("token", "venue"))
             "RelationBuildingV/GetBuildingTree" -> JSONObject().put("data", JSONArray().put(JSONObject().put("id", 1).put("name", "东丽校区").put("isDisabled", 1)
-                .put("Child", JSONArray().put(JSONObject().put("id", 2).put("name", "羽毛球").put("isDisabled", 1)))))
-            "RelationBuildingV/GetList" -> JSONObject().put("data", JSONArray().put(JSONObject().put("placeVenueInfo", JSONObject().put("id", 3).put("venueName", "第一体育馆").put("isDisabled", 1))))
+                .put("Child", JSONArray().put(JSONObject().put("id", 2).put("name", "羽毛球").put("isDisabled", 1))
+                    .put(JSONObject().put("id", 74).put("name", "健身房").put("isDisabled", 1))))
+                .put(JSONObject().put("id", 4).put("name", "宁河校区").put("isDisabled", 1)
+                    .put("Child", JSONArray().put(JSONObject().put("id", 75).put("name", "健身房").put("isDisabled", 1)))))
+            "RelationBuildingV/GetList" -> {
+                val category = params.getInt("id")
+                val place = when (category) {
+                    74 -> JSONObject().put("id", 74).put("venueName", "南院健身房")
+                    75 -> JSONObject().put("id", 75).put("venueName", "宁河校区健身房")
+                    else -> JSONObject().put("id", 3).put("venueName", "第一体育馆")
+                }
+                JSONObject().put("data", JSONArray().put(JSONObject().put("placeVenueInfo", place.put("isDisabled", 1))))
+            }
             "SystemConf/GetSystemConfig" -> JSONObject().put("data", JSONObject().put("deadlineAdvance", 0))
-            "ProjectSchedule/PSQueryByPage" -> JSONObject().put("data", JSONArray()
-                .put(JSONObject().put("timeDate", date).put("placeId", "1").put("placeName", "1号场").put("pTSLists", JSONArray().put(slot(0))))
-                .put(JSONObject().put("timeDate", date).put("placeId", "2").put("placeName", "2号场").put("pTSLists", JSONArray().put(slot(3)))))
+            "ProjectSchedule/PSQueryByPage" -> {
+                val requestedDate = params.optString("timeDate", date)
+                val gym = params.getString("placeVenueId") in listOf("74", "75")
+                JSONObject().put("data", JSONArray()
+                    .put(JSONObject().put("timeDate", requestedDate).put("placeId", "1").put("placeName", if (gym) "健身房1" else "1号场")
+                        .put("pTSLists", JSONArray().put(slot(0, if (gym) 17 else 1))))
+                    .put(JSONObject().put("timeDate", requestedDate).put("placeId", "2").put("placeName", if (gym) "健身房2" else "2号场")
+                        .put("pTSLists", JSONArray().put(if (gym) slot(0, 0) else slot(3)))))
+            }
             else -> error("Unexpected $action")
         }
         return HttpResponse(200, value.put("code", 0).toString(), emptyMap())

@@ -56,36 +56,51 @@ internal class VenueApi(private val school: SchoolClient, private val portalToke
     }
 
     fun campuses(): List<VenueCampus> {
-        if (school.isDemo) return listOf(VenueCampus("demo", "东丽校区", listOf("demo")))
+        if (school.isDemo) {
+            val categories = mapOf(VenueSport.BADMINTON to listOf("demo-badminton"), VenueSport.GYM to listOf("demo-gym"))
+            return listOf(VenueCampus("demo-east", "东丽校区", categories), VenueCampus("demo-ninghe", "宁河校区", categories))
+        }
         val data = read("RelationBuildingV/GetBuildingTree", JSONObject().put("isPage", false).put("conditions", JSONObject())).optJSONArray("data")
             ?: throw SchoolException("学校未返回场馆分类")
         return data.objects().mapNotNull { node ->
             val name = node.optString("name").trim()
-            val sports = node.optJSONArray("Child")?.objects().orEmpty().filter {
-                it.optInt("isDisabled") == 1 && it.optString("name").contains("羽毛球")
-            }.map { it.optString("id") }.filter { it.isNotBlank() }
-            if (node.optInt("isDisabled") == 1 && name.endsWith("校区") && sports.isNotEmpty()) VenueCampus(node.optString("id"), name, sports) else null
+            val children = node.optJSONArray("Child")?.objects().orEmpty().filter { it.optInt("isDisabled") == 1 }
+            val categories = VenueSport.entries.mapNotNull { sport ->
+                val ids = children.filter { it.optString("name").contains(sport.category) }
+                    .map { it.optString("id") }.filter { it.isNotBlank() }
+                if (ids.isEmpty()) null else sport to ids
+            }.toMap()
+            if (node.optInt("isDisabled") == 1 && name.endsWith("校区") && categories.isNotEmpty()) VenueCampus(node.optString("id"), name, categories) else null
         }
     }
 
-    fun availability(campus: VenueCampus, date: String): List<VenuePlace> {
+    fun availability(campus: VenueCampus, sport: VenueSport, date: String): List<VenuePlace> {
         if (school.isDemo) {
             val now = System.currentTimeMillis()
-            val courts = (1..3).map { court ->
-                val slots = (8..21).mapNotNull { hour ->
-                    val start = "%02d:00:00".format(hour)
-                    val end = "%02d:59:59".format(hour)
+            val gym = sport == VenueSport.GYM
+            val ninghe = campus.id == "demo-ninghe"
+            val count = if (!gym) 3 else if (ninghe) 2 else 1
+            val capacity = if (!gym) 1 else if (ninghe) 15 else 50
+            val hours = if (!gym) (8..21).toList() else if (ninghe) (8..11).toList() + (13..20).toList() else (12..20).toList()
+            val courts = (1..count).map { court ->
+                val slots = hours.mapNotNull { hour ->
+                    val minute = if (gym && ninghe) 30 else 0
+                    val start = "%02d:%02d:00".format(hour, minute)
+                    val end = if (minute == 0) "%02d:59:59".format(hour) else "%02d:%02d:00".format(hour + 1, minute)
+                    val remaining = if (gym && court == 2 && hour == 15) 0 else capacity
                     parseVenueSlot(JSONObject().put("id", court * 100 + hour).put("spanBeginTime", start).put("spanEndTime", end)
-                        .put("YYTime", "$date 00:00:00").put("orderType", if (court == 2 && hour == 15) 3 else 0)
-                        .put("isDisabled", 1).put("placeApacityNO", 1).put("syCount", 1).put("bookingType", "1")
+                        .put("YYTime", "$date 00:00:00").put("orderType", if (!gym && court == 2 && hour == 15) 3 else 0)
+                        .put("isDisabled", 1).put("placeApacityNO", remaining).put("syCount", capacity).put("bookingType", "1")
                         .put("price", 0).put("paymentMode", 0).put("isSelSeat", 0), date, 30, now)
                 }
-                VenueCourt("demo-$court", "${court}号场", slots)
+                val name = if (!gym) "${court}号场" else if (ninghe) "健身房$court" else "南院健身房"
+                VenueCourt("demo-$court", name, slots)
             }
-            return listOf(VenuePlace("demo-venue", "羽毛球馆（演示）", "东丽校区", 30, courts))
+            val name = if (!gym) "羽毛球馆（演示）" else if (ninghe) "宁河健身房（演示）" else "南院健身房（演示）"
+            return listOf(VenuePlace("demo-venue", name, campus.name, 30, courts))
         }
         val deadline = runCatching { read("SystemConf/GetSystemConfig", JSONObject()).optJSONObject("data")?.optInt("deadlineAdvance", -1) ?: -1 }.getOrDefault(-1)
-        return campus.categories.flatMap { category ->
+        return campus.categories[sport].orEmpty().flatMap { category ->
             val data = read("RelationBuildingV/GetList", JSONObject().put("id", category.toLongOrNull() ?: category)).optJSONArray("data")
                 ?: throw SchoolException("学校未返回场馆列表")
             data.objects().mapNotNull { it.optJSONObject("placeVenueInfo") }.filter {

@@ -43,7 +43,7 @@ class AccountFeaturesTest {
             compose.onNodeWithText("外观与配色").performScrollTo().assertIsDisplayed()
 
             compose.onNodeWithText("服务").performClick()
-            compose.onNodeWithText("羽毛球预约").performScrollTo().performClick()
+            compose.onNodeWithText("场馆预约").performScrollTo().performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("预约日期", substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("我的预约").assertDoesNotExist()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("正在加载…").fetchSemanticsNodes().isEmpty() }

@@ -31,4 +31,16 @@ class DemoModeTest {
         compose.onNodeWithText("退出演示").performScrollTo().performClick()
         compose.waitUntil(15_000) { compose.onAllNodesWithText("体验演示模式").fetchSemanticsNodes().isNotEmpty() }
     }
+
+    @Test fun graduateDemoOpensCoursesFromServices() {
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("体验演示模式").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("研究生").performScrollTo().performClick()
+        compose.onNodeWithText("体验演示模式").performScrollTo().performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("演示模式").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("服务").performClick()
+        compose.onNodeWithText("课程表").performScrollTo().performClick()
+        compose.onNodeWithText("课程表 · 演示模式").assertIsDisplayed()
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("学术英语").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("学术英语").performScrollTo().assertIsDisplayed()
+    }
 }

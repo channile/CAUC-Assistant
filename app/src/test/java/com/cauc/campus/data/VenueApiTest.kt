@@ -16,7 +16,7 @@ class VenueApiTest {
         val api = VenueApi(SchoolClient(fake), "portal")
         val campuses = api.campuses()
         assertEquals(listOf("东丽校区"), campuses.map { it.name })
-        val place = api.availability(campuses.single(), fake.date).single()
+        val place = api.availability(campuses.single(), VenueSport.BADMINTON, fake.date).single()
         assertEquals("第一体育馆", place.name)
         assertEquals(listOf("可预约", "教学占用"), place.courts.map { it.slots.single().state })
         val slot = place.courts.first().slots.single()
@@ -30,7 +30,7 @@ class VenueApiTest {
     @Test fun `booking rechecks selected court and submits the fresh school slot id`() {
         val fake = VenueSchool()
         val api = VenueApi(SchoolClient(fake), "portal")
-        val place = api.availability(api.campuses().single(), fake.date).single()
+        val place = api.availability(api.campuses().single(), VenueSport.BADMINTON, fake.date).single()
         val court = place.courts.first()
         val selection = VenueSelection(place, court, court.slots.single(), fake.date)
         val result = api.book(selection.json(), "13800000000")
@@ -45,7 +45,7 @@ class VenueApiTest {
     @Test fun `ambiguous order response is not marked retryable`() {
         val fake = VenueSchool(disconnectOnCreate = true)
         val api = VenueApi(SchoolClient(fake), "portal")
-        val place = api.availability(api.campuses().single(), fake.date).single()
+        val place = api.availability(api.campuses().single(), VenueSport.BADMINTON, fake.date).single()
         val court = place.courts.first()
         val result = api.book(VenueSelection(place, court, court.slots.single(), fake.date).json(), "13800000000")
         assertEquals("uncertain", result.status)
@@ -58,6 +58,43 @@ class VenueApiTest {
         val api = VenueApi(SchoolClient(fake), "portal")
         assertEquals(1, api.campuses().size)
         assertEquals(2, fake.logins)
+    }
+
+    @Test fun `gym categories return their own venue and remaining places`() {
+        val fake = VenueSchool()
+        val api = VenueApi(SchoolClient(fake), "portal")
+        val campus = api.campuses().single()
+        assertEquals(listOf("2"), campus.categories[VenueSport.BADMINTON])
+        assertEquals(listOf("74"), campus.categories[VenueSport.GYM])
+        val gym = api.availability(campus, VenueSport.GYM, fake.date).single()
+        assertEquals(listOf(74), fake.queriedCategories)
+        assertEquals("1706185611049701376", gym.id)
+        assertEquals("南院健身房", gym.name)
+        val slot = gym.courts.single().slots.single()
+        assertEquals(17, slot.remaining)
+        assertTrue(slot.bookable)
+        assertTrue(slot.schedulable)
+    }
+
+    @Test fun `gym booking submits the refreshed gym time slot`() {
+        val fake = VenueSchool()
+        val api = VenueApi(SchoolClient(fake), "portal")
+        val gym = api.availability(api.campuses().single(), VenueSport.GYM, fake.date).single()
+        val court = gym.courts.single()
+        val result = api.book(VenueSelection(gym, court, court.slots.single(), fake.date).json(), "13800000000")
+        assertEquals("success", result.status)
+        assertEquals(listOf("1706185611049701376", "1706185611049701376"), fake.queriedVenues)
+        assertEquals(1602, fake.createdBody!!.getJSONArray("bookingList").getJSONObject(0).getInt("id"))
+    }
+
+    @Test fun `a full gym session is not bookable`() {
+        val date = "2028-05-12"
+        val slot = VenueSchool.slot("42", date).put("placeApacity", 50).put("placeApacityNO", 0)
+        val result = parseVenueSlot(slot, date, 30, beijingTime("$date 08:00", "yyyy-MM-dd HH:mm"))!!
+        assertEquals(0, result.remaining)
+        assertEquals("已占用", result.state)
+        assertFalse(result.bookable)
+        assertFalse(result.schedulable)
     }
 
     @Test fun `orders detail check in and cancellation use selected order`() {
@@ -108,6 +145,8 @@ private class VenueSchool(val disconnectOnCreate: Boolean = false, var expireFir
     var logins = 0
     var creations = 0
     var schedules = 0
+    val queriedCategories = mutableListOf<Int>()
+    val queriedVenues = mutableListOf<String>()
     var createdBody: JSONObject? = null
     var cancelled = ""
     override fun clear() = Unit
@@ -120,12 +159,28 @@ private class VenueSchool(val disconnectOnCreate: Boolean = false, var expireFir
         val params = JSONObject(body ?: "{}")
         val data = when (action) {
             "RelationBuildingV/GetBuildingTree" -> JSONObject().put("data", JSONArray().put(JSONObject().put("id", 1).put("name", "东丽校区")
-                .put("isDisabled", 1).put("Child", JSONArray().put(JSONObject().put("id", 2).put("name", "羽毛球").put("isDisabled", 1)))))
-            "RelationBuildingV/GetList" -> JSONObject().put("data", JSONArray().put(JSONObject().put("placeVenueInfo", JSONObject()
-                .put("id", 10).put("venueName", "第一体育馆").put("isDisabled", 1))))
+                .put("isDisabled", 1).put("Child", JSONArray().put(JSONObject().put("id", 2).put("name", "羽毛球").put("isDisabled", 1))
+                    .put(JSONObject().put("id", 74).put("name", "健身房").put("isDisabled", 1))
+                    .put(JSONObject().put("id", 75).put("name", "健身房测试").put("isDisabled", 2)))))
+            "RelationBuildingV/GetList" -> {
+                val category = params.getInt("id")
+                queriedCategories += category
+                val place = if (category == 74) JSONObject().put("id", "1706185611049701376").put("venueName", "南院健身房")
+                    else JSONObject().put("id", 10).put("venueName", "第一体育馆")
+                JSONObject().put("data", JSONArray().put(JSONObject().put("placeVenueInfo", place.put("isDisabled", 1))))
+            }
             "SystemConf/GetSystemConfig" -> JSONObject().put("data", JSONObject().put("deadlineAdvance", 30))
             "ProjectSchedule/PSQueryByPage" -> {
                 schedules++
+                val venue = params.getString("placeVenueId")
+                queriedVenues += venue
+                if (venue == "1706185611049701376") {
+                    val gym = JSONObject().put("timeDate", date).put("placeId", 465).put("placeName", "南院健身房")
+                        .put("pTSLists", JSONArray().put(slot(if (schedules == 1) "1601" else "1602", date)
+                            .put("spanBeginTime", "12:00:00").put("spanEndTime", "13:00:00")
+                            .put("placeApacity", 50).put("placeApacityNO", 17).put("syCount", 50).put("orderType", 1)))
+                    return json(JSONObject().put("code", 0).put("data", JSONArray().put(gym)))
+                }
                 val one = JSONObject().put("timeDate", date).put("placeId", "court-1").put("placeName", "1号场")
                     .put("pTSLists", JSONArray().put(slot(if (schedules == 1) "906" else "907", date)))
                 val two = JSONObject().put("timeDate", date).put("placeId", "court-2").put("placeName", "2号场")

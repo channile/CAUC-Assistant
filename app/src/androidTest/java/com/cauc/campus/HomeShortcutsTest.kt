@@ -7,7 +7,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
@@ -15,6 +17,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.cauc.campus.data.HomeEntry
 import com.cauc.campus.data.HomeItem
 import com.cauc.campus.data.HomeLayout
+import com.cauc.campus.data.AcademicCourse
+import com.cauc.campus.data.StudentType
+import com.cauc.campus.data.currentDate
+import com.cauc.campus.data.weekday
 import com.cauc.campus.ui.theme.CampusTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,5 +54,23 @@ class HomeShortcutsTest {
         assertEquals(position(HomeItem.CARD).y, position(HomeItem.VENUE).y, 1f)
         compose.onNodeWithTag("shortcut_VENUE").performScrollTo().performClick()
         compose.runOnIdle { assertTrue(opened) }
+    }
+
+    @Test fun graduateHomeShowsTodayAndOpensTheSchedule() {
+        var opened: AcademicPage? = null
+        val state = CampusState(initialized = true, signedIn = true, studentType = StudentType.POSTGRADUATE,
+            homeLayout = HomeLayout(cards = listOf(HomeEntry(HomeItem.COURSES), HomeEntry(HomeItem.QUICK)),
+                shortcuts = listOf(HomeEntry(HomeItem.COURSES), HomeEntry(HomeItem.EXAMS), HomeEntry(HomeItem.GRADES))))
+        val course = AcademicCourse("测试课程", "教师甲", "教室甲", weekday(), 1, 2, listOf(1), "1周")
+        val academic = AcademicState(overview = AcademicOverview(start = currentDate(), courses = listOf(course), dates = listOf(listOf(currentDate()))))
+        compose.setContent {
+            CampusTheme { HomeScreen(state, openElectricity = {}, openCard = {}, togglePrivacy = {},
+                academic = academic, openAcademic = { opened = it }) }
+        }
+        compose.onNodeWithText("测试课程", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("shortcut_EXAMS").assertDoesNotExist()
+        compose.onNodeWithTag("shortcut_GRADES").assertDoesNotExist()
+        compose.onNodeWithTag("shortcut_COURSES").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(AcademicPage.COURSES, opened) }
     }
 }

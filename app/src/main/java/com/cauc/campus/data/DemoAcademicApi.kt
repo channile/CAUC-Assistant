@@ -1,7 +1,25 @@
 package com.cauc.campus.data
 
-internal class DemoGraduateApi : AcademicApi {
+import java.util.Calendar
+
+internal class DemoGraduateApi : GraduateAcademicApi {
     override fun profile() = StudentProfile("演示账号", "演示用户", "航空学院", "", "", "学生-在校", "演示导师")
+    override fun schedule(termId: String?): GraduateSchedule {
+        val current = currentTerm()
+        val terms = listOf(GraduateTerm("previous", current.previous().label), GraduateTerm("current", current.label))
+        val term = terms.firstOrNull { it.id == (termId ?: "current") } ?: throw SchoolException("课表学期不可用，请重新选择")
+        val calendar = Calendar.getInstance(BEIJING).apply {
+            timeInMillis = beijingTime(mondayOf(currentDate()), "yyyy-MM-dd")
+            if (term.id == "previous") add(Calendar.DATE, -18 * 7)
+        }
+        val dates = (1..18).map {
+            (1..7).map { formatBeijing(calendar.timeInMillis, "yyyy-MM-dd").also { calendar.add(Calendar.DATE, 1) } }
+        }
+        return GraduateSchedule(term, terms, "current", dates, listOf(
+            AcademicCourse("航空工程研究方法", "李老师", "教学楼 201", 1, 1, 2, (1..18).toList(), "1–18周"),
+            AcademicCourse("学术英语", "王老师", "教学楼 305", 3, 3, 4, (1..16).toList(), "1–16周"),
+            AcademicCourse("科研实践", "张老师", "实验楼 102", 5, 5, 6, (1..17 step 2).toList(), "1–17周（单）")))
+    }
 }
 
 internal class DemoUndergraduateApi : UndergraduateAcademicApi {

@@ -365,13 +365,13 @@ internal fun HomeScreen(state: CampusState, openElectricity: () -> Unit, openCar
             Text(networkFlow?.leftMb?.let(::flowText) ?: "—", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         }
     }
-    HomeItem.COURSES -> if (state.studentType == StudentType.UNDERGRADUATE) HomeTodayCourses(academic) { openAcademic(AcademicPage.COURSES) }
+    HomeItem.COURSES -> HomeTodayCourses(academic) { openAcademic(AcademicPage.COURSES) }
     HomeItem.EXAMS -> if (state.studentType == StudentType.UNDERGRADUATE) HomeUpcomingExams(academic) { openAcademic(AcademicPage.EXAMS) }
     HomeItem.GRADES -> Unit
     HomeItem.QUICK -> Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.home_shortcuts), style = MaterialTheme.typography.titleMedium)
-            val shown = state.homeLayout.shortcuts.filter { it.visible && (state.studentType == StudentType.UNDERGRADUATE || it.item !in setOf(HomeItem.COURSES, HomeItem.EXAMS, HomeItem.GRADES)) }
+            val shown = state.homeLayout.shortcuts.filter { it.visible && (state.studentType == StudentType.UNDERGRADUATE || it.item !in setOf(HomeItem.EXAMS, HomeItem.GRADES)) }
             if (shown.isEmpty()) Text(stringResource(R.string.home_empty_shortcuts))
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -432,7 +432,7 @@ private fun homeIcon(item: HomeItem): Int = when (item) {
 private fun HomeSettingsScreen(state: CampusState, viewModel: CampusViewModel) = Page {
     Text(stringResource(R.string.home_settings_description), color = MaterialTheme.colorScheme.onSurfaceVariant)
     listOf(false to state.homeLayout.cards, true to state.homeLayout.shortcuts).forEach { (shortcuts, allEntries) ->
-        val entries = allEntries.filter { state.studentType == StudentType.UNDERGRADUATE || it.item !in setOf(HomeItem.COURSES, HomeItem.EXAMS, HomeItem.GRADES) }
+        val entries = allEntries.filter { state.studentType == StudentType.UNDERGRADUATE || it.item !in setOf(HomeItem.EXAMS, HomeItem.GRADES) }
         Text(stringResource(if (shortcuts) R.string.home_shortcuts else R.string.home_cards), style = MaterialTheme.typography.titleMedium)
         entries.forEachIndexed { index, entry ->
             val label = stringResource(homeLabel(entry.item))
@@ -494,17 +494,20 @@ private fun ServicesScreen(state: CampusState, viewModel: CampusViewModel) = Pag
             }
         }
     }
-    if (state.studentType == StudentType.UNDERGRADUATE) {
-        Text(stringResource(R.string.academic_title), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(stringResource(R.string.academic_title), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val academicPages = if (state.studentType == StudentType.UNDERGRADUATE)
         listOf(AcademicPage.COURSES to R.string.academic_course_intro, AcademicPage.EXAMS to R.string.academic_exam_intro,
-            AcademicPage.GRADES to R.string.academic_grade_intro, AcademicPage.CLASSROOMS to R.string.academic_classroom_intro).forEach { (page, description) ->
+            AcademicPage.GRADES to R.string.academic_grade_intro, AcademicPage.CLASSROOMS to R.string.academic_classroom_intro)
+    else listOf(AcademicPage.COURSES to R.string.academic_course_intro)
+    academicPages.forEach { (page, description) ->
             Card(onClick = { viewModel.openAcademic(page) }, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(stringResource(academicTitle(page)), style = MaterialTheme.typography.titleMedium)
                     Text(stringResource(description), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        }
+    }
+    if (state.studentType == StudentType.UNDERGRADUATE) {
         val browser = LocalUriHandler.current
         listOf(R.string.academic_calendar to "https://www.cauc.edu.cn/jwc/xl.htm",
             R.string.academic_evaluation to "https://www.cauc.edu.cn/jxpj/xtgl/login_loginpage.html").forEach { (label, url) ->

@@ -9,6 +9,8 @@ import com.cauc.campus.data.AcademicTerm
 import com.cauc.campus.data.Classroom
 import com.cauc.campus.data.ClassroomQuery
 import com.cauc.campus.data.GraduateApi
+import com.cauc.campus.data.GraduateAcademicApi
+import com.cauc.campus.data.GraduateTerm
 import com.cauc.campus.data.GraduateVerificationRequired
 import com.cauc.campus.data.SchoolClient
 import com.cauc.campus.data.SchoolException
@@ -16,6 +18,7 @@ import com.cauc.campus.data.StudentProfile
 import com.cauc.campus.data.StudentType
 import com.cauc.campus.data.UndergraduateAcademicApi
 import com.cauc.campus.data.currentTerm
+import com.cauc.campus.data.currentDate
 import com.cauc.campus.data.mondayOf
 import com.cauc.campus.data.weekOf
 import kotlinx.coroutines.CoroutineScope
@@ -32,12 +35,15 @@ internal data class AcademicOverview(
     val coursesError: String? = null,
     val exams: List<AcademicExam>? = null,
     val examsError: String? = null,
+    val dates: List<List<String>>? = null,
 )
 
 internal data class AcademicState(
     val term: AcademicTerm = currentTerm(), val start: String? = null, val week: Int = 1,
     val busy: Boolean = false, val profile: StudentProfile? = null, val profileError: String? = null,
     val graduateVerification: String? = null,
+    val graduateTerms: List<GraduateTerm> = emptyList(), val graduateTermId: String? = null,
+    val graduateCurrentTermId: String? = null, val graduateDates: List<List<String>> = emptyList(),
     val courses: List<AcademicCourse>? = null, val coursesError: String? = null,
     val exams: List<AcademicExam>? = null, val examsError: String? = null,
     val grades: List<AcademicGrade>? = null, val gradesError: String? = null, val gradePage: Int = 0, val gradeMore: Boolean = false,
@@ -49,6 +55,7 @@ internal class AcademicController(private val school: SchoolClient, val type: St
     private val store: AccountStore, private val scope: CoroutineScope) {
     private val api: AcademicApi = school.academicApi(type)
     private val undergraduate = api as? UndergraduateAcademicApi
+    private val graduate = api as? GraduateAcademicApi
     private val mutable = MutableStateFlow(AcademicState())
     val state = mutable.asStateFlow()
     val isDemo = school.isDemo
@@ -74,16 +81,37 @@ internal class AcademicController(private val school: SchoolClient, val type: St
         mutable.update { it.copy(busy = true, profileError = null, graduateVerification = null, coursesError = null, examsError = null) }
         scope.launch {
             try {
-                if (undergraduate == null) {
-                    val result = withContext(Dispatchers.IO) {
-                        runCatching { if (api is GraduateApi) api.profile(verificationCode) else api.profile() }
+                if (graduate != null) {
+                    val (profile, schedule) = withContext(Dispatchers.IO) {
+                        val result = runCatching { if (api is GraduateApi) api.profile(verificationCode) else api.profile() }
+                        val timetable = result.fold(
+                            onSuccess = { runCatching { graduate.schedule(current.graduateTermId) } },
+                            onFailure = { Result.failure(it) },
+                        )
+                        result to timetable
                     }
-                    val error = result.exceptionOrNull()
+                    val error = profile.exceptionOrNull() ?: schedule.exceptionOrNull()
                     val verification = error as? GraduateVerificationRequired
-                    mutable.update { it.copy(profile = result.getOrNull(),
-                        profileError = error?.takeUnless { verification != null }?.let(::message),
-                        graduateVerification = verification?.imageBase64) }
-                } else {
+                    val courseError = error?.let { if (verification != null) "请完成研究生系统验证" else message(it) }
+                    val timetable = schedule.getOrNull()
+                    mutable.update { previous ->
+                        val isCurrent = timetable?.let { it.term.id == it.currentTermId }
+                            ?: (current.graduateTermId == null || current.graduateTermId == current.graduateCurrentTermId)
+                        val start = timetable?.dates?.firstOrNull()?.firstOrNull()
+                        val overview = if (isCurrent) AcademicOverview(start, timetable?.courses, courseError, dates = timetable?.dates)
+                            else previous.overview
+                        previous.copy(profile = profile.getOrNull() ?: previous.profile,
+                            profileError = profile.exceptionOrNull()?.takeUnless { verification != null }?.let(::message),
+                            graduateVerification = verification?.imageBase64,
+                            graduateTerms = timetable?.terms ?: previous.graduateTerms,
+                            graduateTermId = timetable?.term?.id ?: previous.graduateTermId,
+                            graduateCurrentTermId = timetable?.currentTermId ?: previous.graduateCurrentTermId,
+                            graduateDates = timetable?.dates ?: previous.graduateDates,
+                            start = start ?: previous.start,
+                            week = if (timetable != null && current.courses == null) timetable.weekOn(currentDate()) ?: 1 else previous.week,
+                            courses = timetable?.courses, coursesError = courseError, overview = overview)
+                    }
+                } else if (undergraduate != null) {
                     val (schedule, exams) = withContext(Dispatchers.IO) {
                         runCatching { undergraduate.schedule(current.term) } to runCatching { undergraduate.exams(current.term) }
                     }
@@ -114,7 +142,17 @@ internal class AcademicController(private val school: SchoolClient, val type: St
         }
     }
 
-    fun week(value: Int) = mutable.update { it.copy(week = value.coerceIn(1, 30)) }
+    fun graduateTerm(value: GraduateTerm) {
+        if (graduate == null || state.value.busy || value.id == state.value.graduateTermId) return
+        mutable.update { it.copy(graduateTermId = value.id, graduateDates = emptyList(), start = null, week = 1,
+            courses = null, coursesError = null) }
+        refresh()
+    }
+
+    fun week(value: Int) = mutable.update {
+        val max = if (graduate != null) it.graduateDates.size.coerceAtLeast(1) else 30
+        it.copy(week = value.coerceIn(1, max))
+    }
     fun start(value: String) {
         val monday = mondayOf(value)
         val term = state.value.term

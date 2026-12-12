@@ -71,6 +71,26 @@ class AcademicScreenTest {
             .assert(hasAnyDescendant(hasText("导师：演示导师")))
     }
 
+    @Test fun graduateDemoShowsWeeksAndKeepsTodayWhenBrowsingPreviousTerm() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val controller = AcademicController(SchoolClient.demo(), StudentType.POSTGRADUATE, "graduate-schedule-test", AccountStore(context),
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+        compose.setContent { CampusTheme { AcademicScreen(controller, AcademicPage.COURSES) } }
+        compose.waitUntil(15_000) { !controller.state.value.busy && controller.state.value.courses != null }
+        val overview = controller.state.value.overview
+        val terms = controller.state.value.graduateTerms
+        compose.runOnUiThread { controller.week(1) }
+        compose.onNodeWithText("科研实践").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("下一周").performScrollTo().performClick()
+        compose.onNodeWithText("科研实践").assertDoesNotExist()
+        compose.onNodeWithText(terms.last().label).performScrollTo().performClick()
+        compose.onNodeWithText(terms.first().label).performClick()
+        compose.waitUntil(15_000) { !controller.state.value.busy && controller.state.value.graduateTermId == terms.first().id }
+        assertEquals(1, controller.state.value.week)
+        assertSame(overview, controller.state.value.overview)
+        compose.onNodeWithText("科研实践").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun graduateVerificationRemainsInTheProfileCard() {
         val image = ByteArrayOutputStream().use { stream ->
             Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, stream)

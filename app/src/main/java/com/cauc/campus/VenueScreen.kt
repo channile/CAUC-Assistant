@@ -69,6 +69,7 @@ import com.cauc.campus.data.VenueOrder
 import com.cauc.campus.data.VenuePlace
 import com.cauc.campus.data.VenueQr
 import com.cauc.campus.data.VenueSelection
+import com.cauc.campus.data.VenueSport
 import com.cauc.campus.data.beijingTime
 import com.cauc.campus.data.formatBeijing
 import com.cauc.campus.venue.VenueTasks
@@ -194,9 +195,16 @@ internal fun VenueScreen(controller: VenueController) {
                 }
             }
             if (!controller.isDemo && !notifications) Text(stringResource(R.string.venue_notification_off), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.venue_sport), style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                VenueSport.entries.forEach { sport ->
+                    FilterChip(selected = sport == state.sport, onClick = { controller.sport(sport) },
+                        enabled = !state.busy, label = { Text(sport.category) })
+                }
+            }
             Text(stringResource(R.string.venue_campus), style = MaterialTheme.typography.titleMedium)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                state.campuses.forEach { campus -> FilterChip(selected = campus == state.campus, onClick = { controller.campus(campus) },
+                state.campuses.filter { state.sport in it.categories }.forEach { campus -> FilterChip(selected = campus == state.campus, onClick = { controller.campus(campus) },
                     enabled = !state.busy, label = { Text(campus.name) }) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -253,9 +261,16 @@ private fun VenueMatrix(place: VenuePlace, state: VenueState, controller: VenueC
                         if (slot == null) Text("—", Modifier.width(130.dp).padding(8.dp))
                         else {
                             val value = VenueSelection(place, court, slot, state.date)
+                            val label = when {
+                                slot.state == "可预约" && !slot.bookable && !slot.schedulable -> stringResource(R.string.venue_unsupported)
+                                state.sport == VenueSport.GYM && slot.state == "已占用" -> stringResource(R.string.venue_full)
+                                state.sport == VenueSport.GYM && slot.state in listOf("可预约", "未开放") && slot.remaining != null ->
+                                    stringResource(R.string.venue_remaining, slot.state, slot.remaining)
+                                else -> slot.state
+                            }
                             FilterChip(selected = state.selected == value, onClick = { controller.select(value) },
                                 enabled = !state.busy && (slot.bookable || slot.schedulable), modifier = Modifier.width(126.dp).padding(end = 4.dp),
-                                label = { Text(if (slot.state == "可预约" && !slot.bookable && !slot.schedulable) stringResource(R.string.venue_unsupported) else slot.state, style = MaterialTheme.typography.labelSmall) })
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) })
                         }
                     }
                 } }

@@ -46,6 +46,16 @@ internal fun parseCourseWeeks(value: String): List<Int> {
 internal data class AcademicCourse(val name: String, val teacher: String, val room: String, val weekday: Int, val firstPeriod: Int,
     val lastPeriod: Int, val weeks: List<Int>, val weekLabel: String)
 internal data class AcademicSchedule(val profile: StudentProfile?, val courses: List<AcademicCourse>)
+internal data class GraduateTerm(val id: String, val label: String)
+internal data class GraduateSchedule(
+    val term: GraduateTerm,
+    val terms: List<GraduateTerm>,
+    val currentTermId: String,
+    val dates: List<List<String>>,
+    val courses: List<AcademicCourse>,
+) {
+    fun weekOn(date: String): Int? = dates.indexOfFirst { date in it }.takeIf { it >= 0 }?.plus(1)
+}
 internal data class AcademicExam(val name: String, val date: String, val time: String, val room: String, val seat: String, val label: String) {
     fun isUpcoming(now: Long = System.currentTimeMillis()): Boolean {
         if (date.isBlank()) return false
@@ -62,6 +72,9 @@ internal data class Classroom(val name: String, val building: String, val seats:
 
 internal interface AcademicApi {
     fun profile(): StudentProfile
+}
+internal interface GraduateAcademicApi : AcademicApi {
+    fun schedule(termId: String? = null): GraduateSchedule
 }
 internal interface UndergraduateAcademicApi : AcademicApi {
     fun schedule(term: AcademicTerm): AcademicSchedule

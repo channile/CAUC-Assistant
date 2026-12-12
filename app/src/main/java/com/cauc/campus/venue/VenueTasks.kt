@@ -159,7 +159,7 @@ internal object VenueCalendar {
                 put(CalendarContract.Events.DTSTART, slotTime(booking.getString("date"), booking.getString("start")))
                 put(CalendarContract.Events.DTEND, slotTime(booking.getString("date"), booking.getString("end")))
                 put(CalendarContract.Events.EVENT_TIMEZONE, "Asia/Shanghai")
-                put(CalendarContract.Events.TITLE, "羽毛球 · 场馆预约")
+                put(CalendarContract.Events.TITLE, "${booking.optString("venue")} · 场馆预约")
                 put(CalendarContract.Events.EVENT_LOCATION, booking.optString("venue") + " · " + booking.optString("court"))
                 put(CalendarContract.Events.DESCRIPTION, "航大校园预约单号：${result.code}")
             }

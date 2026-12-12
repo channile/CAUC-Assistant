@@ -47,11 +47,12 @@ internal fun venueTrigger(job: JSONObject, now: Long): Long {
     return trigger
 }
 
-internal data class VenueCampus(val id: String, val name: String, val categories: List<String>)
+internal enum class VenueSport(val category: String) { BADMINTON("羽毛球"), GYM("健身房") }
+internal data class VenueCampus(val id: String, val name: String, val categories: Map<VenueSport, List<String>>)
 internal data class VenueSlot(
     val id: String, val start: String, val end: String, val state: String,
     val opensAt: Long, val firstTrigger: Long, val lastTrigger: Long,
-    val bookable: Boolean, val schedulable: Boolean,
+    val bookable: Boolean, val schedulable: Boolean, val remaining: Int?,
 )
 internal data class VenueCourt(val id: String, val name: String, val slots: List<VenueSlot>)
 internal data class VenuePlace(val id: String, val name: String, val address: String, val deadline: Int, val courts: List<VenueCourt>, val error: Boolean = false)
@@ -97,5 +98,6 @@ internal fun parseVenueSlot(slot: JSONObject, date: String, deadline: Int, now: 
     val last = ((cutoff - 1) / 60_000) * 60_000
     return VenueSlot(slot.optString("id"), start, end, state, opens, first, last,
         state == "可预约" && singleFree,
-        singleFree && deadline >= 0 && state in listOf("可预约", "未开放") && last > now && first <= last && slot.optInt("syCount") > 0)
+        singleFree && deadline >= 0 && state in listOf("可预约", "未开放") && last > now && first <= last && slot.optInt("syCount") > 0,
+        if (slot.has("placeApacityNO")) slot.optInt("placeApacityNO") else null)
 }

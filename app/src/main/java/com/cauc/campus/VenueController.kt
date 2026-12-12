@@ -10,6 +10,7 @@ import com.cauc.campus.data.VenueOrderDetail
 import com.cauc.campus.data.VenuePlace
 import com.cauc.campus.data.VenueQr
 import com.cauc.campus.data.VenueSelection
+import com.cauc.campus.data.VenueSport
 import com.cauc.campus.data.formatBeijing
 import com.cauc.campus.venue.VenueCalendar
 import com.cauc.campus.venue.VenueTasks
@@ -24,6 +25,7 @@ import org.json.JSONObject
 
 internal data class VenueState(
     val date: String = formatBeijing(System.currentTimeMillis(), "yyyy-MM-dd"),
+    val sport: VenueSport = VenueSport.BADMINTON,
     val campuses: List<VenueCampus> = emptyList(), val campus: VenueCampus? = null,
     val places: List<VenuePlace> = emptyList(), val selected: VenueSelection? = null,
     val phone: String = "", val busy: Boolean = false, val message: String? = null,
@@ -57,9 +59,21 @@ internal class VenueController(private val context: Context, private val school:
     }
 
     fun loadCampuses() = request({ api.campuses() }) { campuses ->
-        val campus = campuses.firstOrNull()
-        mutable.update { it.copy(campuses = campuses, campus = campus, message = if (campus == null) "暂无羽毛球场馆" else null) }
+        val current = state.value
+        val available = campuses.filter { current.sport in it.categories }
+        val campus = available.firstOrNull { it.id == current.campus?.id } ?: available.firstOrNull()
+        mutable.update { it.copy(campuses = campuses, campus = campus, places = emptyList(), selected = null,
+            message = if (campus == null) "暂无${current.sport.category}场馆" else null) }
         if (campus != null) scope.launch { while (state.value.busy) kotlinx.coroutines.yield(); refresh() }
+    }
+    fun sport(value: VenueSport) {
+        val current = state.value
+        if (current.busy || current.sport == value) return
+        val campuses = current.campuses.filter { value in it.categories }
+        val campus = campuses.firstOrNull { it.id == current.campus?.id } ?: campuses.firstOrNull()
+        mutable.update { it.copy(sport = value, campus = campus, places = emptyList(), selected = null,
+            message = if (campus == null && current.campuses.isNotEmpty()) "暂无${value.category}场馆" else null) }
+        if (campus != null) refresh() else if (current.campuses.isEmpty()) loadCampuses()
     }
     fun campus(value: VenueCampus) {
         if (state.value.busy) return
@@ -74,7 +88,7 @@ internal class VenueController(private val context: Context, private val school:
     fun refresh() {
         val current = state.value
         val campus = current.campus ?: run { loadCampuses(); return }
-        request({ api.availability(campus, current.date) }) { places -> mutable.update { it.copy(places = places, selected = null) } }
+        request({ api.availability(campus, current.sport, current.date) }) { places -> mutable.update { it.copy(places = places, selected = null) } }
     }
     fun select(value: VenueSelection) {
         if (state.value.busy || (!value.slot.bookable && !value.slot.schedulable)) return

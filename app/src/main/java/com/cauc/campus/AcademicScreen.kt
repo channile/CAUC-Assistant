@@ -90,20 +90,33 @@ internal fun AcademicScreen(controller: AcademicController, page: AcademicPage) 
     }
     Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(state.term.label, style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { controller.term(state.term.previous()) }, enabled = !state.busy) { Text(stringResource(R.string.academic_previous_term)) }
-            OutlinedButton(onClick = { controller.term(state.term.next()) }, enabled = !state.busy) { Text(stringResource(R.string.academic_next_term)) }
+        if (controller.type == StudentType.POSTGRADUATE) {
+            OptionField(stringResource(R.string.academic_term), state.graduateTerms.firstOrNull { it.id == state.graduateTermId },
+                state.graduateTerms, !state.busy, { it.label }, controller::graduateTerm)
+            state.graduateVerification?.let { GraduateVerification(it, controller::verifyGraduate, !state.busy) }
+        } else {
+            Text(state.term.label, style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { controller.term(state.term.previous()) }, enabled = !state.busy) { Text(stringResource(R.string.academic_previous_term)) }
+                OutlinedButton(onClick = { controller.term(state.term.next()) }, enabled = !state.busy) { Text(stringResource(R.string.academic_next_term)) }
+            }
         }
         when (page) {
             AcademicPage.COURSES -> {
-                OutlinedButton(onClick = { dateDialog = true }, enabled = !state.busy) { Text(stringResource(R.string.academic_set_start)) }
-                Text(if (state.start == null) stringResource(R.string.academic_start_hint) else stringResource(R.string.academic_start_label, state.start!!),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (controller.type == StudentType.UNDERGRADUATE) {
+                    OutlinedButton(onClick = { dateDialog = true }, enabled = !state.busy) { Text(stringResource(R.string.academic_set_start)) }
+                    Text(if (state.start == null) stringResource(R.string.academic_start_hint) else stringResource(R.string.academic_start_label, state.start!!),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { controller.week(state.week - 1) }, enabled = state.week > 1) { Text(stringResource(R.string.academic_previous_week)) }
                     Text(stringResource(R.string.academic_week, state.week), modifier = Modifier.padding(top = 12.dp), fontWeight = FontWeight.Medium)
-                    TextButton(onClick = { controller.week(state.week + 1) }, enabled = state.week < 30) { Text(stringResource(R.string.academic_next_week)) }
+                    val maxWeek = if (controller.type == StudentType.POSTGRADUATE) state.graduateDates.size else 30
+                    TextButton(onClick = { controller.week(state.week + 1) }, enabled = state.week < maxWeek) { Text(stringResource(R.string.academic_next_week)) }
+                }
+                state.graduateDates.getOrNull(state.week - 1)?.let { dates ->
+                    Text(stringResource(R.string.academic_week_dates, dates.first(), dates.last()),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 val courses = state.courses?.filter { it.weeks.isEmpty() || state.week in it.weeks }.orEmpty()
                 if (state.courses != null && courses.isEmpty()) Text(stringResource(R.string.academic_no_courses))
@@ -233,25 +246,28 @@ internal fun AcademicProfileCard(campus: CampusState, state: AcademicState?, onV
                 if (profile.tutor.isNotBlank()) Text(stringResource(R.string.academic_tutor, profile.tutor))
                 if (profile.role.isNotBlank()) Text(stringResource(R.string.academic_role, profile.role))
             }
-            state?.graduateVerification?.let { image ->
-                var code by remember(image) { mutableStateOf("") }
-                val bitmap = remember(image) {
-                    runCatching {
-                        val bytes = Base64.decode(image, Base64.DEFAULT)
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                    }.getOrNull()
-                }
-                if (bitmap != null) {
-                    Image(bitmap, stringResource(R.string.academic_verification_image), Modifier.height(48.dp))
-                    OutlinedTextField(code, { code = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                        label = { Text(stringResource(R.string.academic_verification_code)) })
-                    OutlinedButton(onClick = { onVerify(code) }, enabled = code.isNotBlank()) {
-                        Text(stringResource(R.string.academic_verify))
-                    }
-                }
-            }
+            state?.graduateVerification?.let { GraduateVerification(it, onVerify, state.busy.not()) }
             state?.profileError?.let { AcademicError(it) }
             if (state?.busy == true) Text(stringResource(R.string.loading), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun GraduateVerification(image: String, onVerify: (String) -> Unit, enabled: Boolean) {
+    var code by remember(image) { mutableStateOf("") }
+    val bitmap = remember(image) {
+        runCatching {
+            val bytes = Base64.decode(image, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        }.getOrNull()
+    }
+    if (bitmap != null) {
+        Image(bitmap, stringResource(R.string.academic_verification_image), Modifier.height(48.dp))
+        OutlinedTextField(code, { code = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text(stringResource(R.string.academic_verification_code)) })
+        OutlinedButton(onClick = { onVerify(code) }, enabled = enabled && code.isNotBlank()) {
+            Text(stringResource(R.string.academic_verify))
         }
     }
 }
@@ -266,9 +282,10 @@ internal fun HomeTodayCourses(state: AcademicState?, onOpen: () -> Unit) {
                 overview == null -> Text(stringResource(R.string.loading))
                 overview.coursesError != null -> AcademicError(overview.coursesError)
                 overview.courses == null -> Text(stringResource(R.string.loading))
-                overview.start == null -> Text(stringResource(R.string.academic_start_hint))
+                overview.start == null && overview.dates == null -> Text(stringResource(R.string.academic_start_hint))
                 else -> {
-                    val week = weekOf(overview.start)
+                    val week = if (overview.dates != null) overview.dates.indexOfFirst { currentDate() in it }.takeIf { it >= 0 }?.plus(1)
+                        else weekOf(overview.start)
                     val courses = overview.courses.filter { week != null && it.weekday == weekday() && (it.weeks.isEmpty() || week in it.weeks) }
                         .sortedBy { it.firstPeriod }
                     if (courses.isEmpty()) Text(stringResource(R.string.academic_no_today))
