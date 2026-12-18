@@ -1,5 +1,8 @@
 package com.cauc.campus
 
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
@@ -41,6 +44,22 @@ import java.net.URI
 @RunWith(AndroidJUnit4::class)
 class VenueScreenTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun successfulBookingShowsWhereToFindTheOrder() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val school = SchoolClient.fromVenueSession(JSONObject().put("portalToken", "test"), ScreenSchool())
+        val controller = VenueController(context, school, "booking-test", CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+        compose.setContent { CampusTheme { VenueScreen(controller) } }
+        compose.waitUntil(15_000) { controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
+        compose.onNodeWithText("明天").performClick()
+        compose.waitUntil(15_000) { controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
+        compose.onNodeWithText("可预约").performClick()
+        compose.onNodeWithText("立即预约").performClick()
+        compose.runOnIdle { controller.phone("13800000000") }
+        compose.onNodeWithText("确认提交").performClick()
+        compose.waitUntil(15_000) { !controller.state.value.busy && controller.state.value.message != null }
+        compose.onNodeWithText("预约成功。请前往「我的」→「我的预约」查看详情。").assertIsDisplayed()
+    }
 
     @Test fun wideScheduleLoadsDistantCourtsAsTheHeaderScrolls() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -101,7 +120,7 @@ class VenueScreenTest {
         val controller = VenueController(context, school, "screen-test", CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
         compose.setContent { CampusTheme { VenueScreen(controller) } }
         compose.waitUntil(15_000) { controller.state.value.message != null && !controller.state.value.busy }
-        compose.onNodeWithText("刷新").performScrollTo().performClick()
+        compose.onNodeWithTag("pullRefresh").performTouchInput { swipeDown() }
         compose.waitUntil(15_000) { controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
         compose.onNodeWithText("可预约").performScrollTo().assertIsDisplayed()
     }
@@ -186,6 +205,7 @@ private class ScreenSchool(var failFirstGroups: Boolean = false, val courtCount:
                 JSONObject().put("data", JSONArray().put(JSONObject().put("placeVenueInfo", place.put("isDisabled", 1))))
             }
             "SystemConf/GetSystemConfig" -> JSONObject().put("data", JSONObject().put("deadlineAdvance", 0))
+            "Order/Create" -> JSONObject().put("data", JSONObject().put("orderCode", "test-order").put("payStatus", 1).put("actualPrice", 0))
             "ProjectSchedule/PSQueryByPage" -> {
                 val requestedDate = params.optString("timeDate", date)
                 val gym = params.getString("placeVenueId") in listOf("74", "75")

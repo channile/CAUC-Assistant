@@ -124,6 +124,18 @@ class VenueApiTest {
         assertEquals("order-1", fake.cancelled)
     }
 
+    @Test fun `cancelled live orders and archived orders are historical`() {
+        val api = VenueApi(SchoolClient(VenueSchool(mixedOrders = true)), "portal")
+        val live = api.orders(1, false).first
+        assertEquals(listOf(false, true, true), live.map { it.historical })
+        assertEquals("个人取消", live[1].status)
+        assertFalse(live[1].archived)
+        val archived = api.orders(1, true).first.single()
+        assertTrue(archived.historical)
+        assertTrue(archived.archived)
+        assertEquals("archive-1", archived.id)
+    }
+
     @Test fun `beijing trigger respects opening and cutoff windows`() {
         val date = "2028-05-12"
         val job = JSONObject().put("date", date).put("start", "15:00").put("end", "16:00").put("deadline", 30)
@@ -153,7 +165,8 @@ class VenueApiTest {
     }
 }
 
-private class VenueSchool(val disconnectOnCreate: Boolean = false, var expireFirstRead: Boolean = false) : SchoolTransport {
+private class VenueSchool(val disconnectOnCreate: Boolean = false, var expireFirstRead: Boolean = false,
+    val mixedOrders: Boolean = false) : SchoolTransport {
     val date = formatBeijing(System.currentTimeMillis() + 86_400_000L, "yyyy-MM-dd")
     var logins = 0
     var creations = 0
@@ -205,7 +218,14 @@ private class VenueSchool(val disconnectOnCreate: Boolean = false, var expireFir
                 if (disconnectOnCreate) throw IOException("connection closed")
                 JSONObject().put("data", JSONObject().put("orderCode", "O-1").put("actualPrice", 0).put("payStatus", 1))
             }
-            "Order/GetOrderList", "Order/GetOrderHisList" -> JSONObject().put("page", JSONObject().put("data", JSONArray().put(order())).put("pageCount", 1))
+            "Order/GetOrderList", "Order/GetOrderHisList" -> {
+                val rows = if (!mixedOrders) JSONArray().put(order())
+                else if (action == "Order/GetOrderHisList") JSONArray().put(order().put("orderId", "archive-1"))
+                else JSONArray().put(order())
+                    .put(order().put("orderId", "cancelled-1").put("status", 2).put("statusC", "个人取消"))
+                    .put(order().put("orderId", "completed-1").put("status", 5).put("statusC", "已完成"))
+                JSONObject().put("page", JSONObject().put("data", rows).put("pageCount", 1))
+            }
             "Order/GetOrderDetailList" -> JSONObject().put("page", JSONObject().put("data", JSONArray().put(order())))
             "Order/GetMyOrderDetailDto" -> JSONObject().put("page", JSONObject().put("pageCount", 1).put("data", JSONArray().put(
                 JSONObject().put("orderId", "order-1").put("bookingDay", date).put("checkInFW", "00:00-23:59")

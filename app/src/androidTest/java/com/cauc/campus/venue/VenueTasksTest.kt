@@ -3,6 +3,7 @@ package com.cauc.campus.venue
 import android.content.Context
 import android.content.Intent
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.Manifest
@@ -72,6 +73,21 @@ class VenueTasksTest {
         assertFalse(VenueTasks.orderCheckRequired(context, "student-b"))
         VenueTasks.clearOrderCheck(context, "student-a")
         assertFalse(VenueTasks.orderCheckRequired(context, "student-a"))
+    }
+
+    @Test fun successfulNotificationIncludesOrderPathAndSlotDetails() {
+        if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        val job = JSONObject().put("status", "success").put("venue", "体育馆").put("court", "1号场")
+            .put("date", "2026-12-20").put("start", "15:00").put("end", "16:00")
+        val manager = context.getSystemService(NotificationManager::class.java)
+        VenueNotifications.result(context, job)
+        val stop = SystemClock.elapsedRealtime() + 5000
+        while (SystemClock.elapsedRealtime() < stop && manager.activeNotifications.none { it.id == 1708 }) SystemClock.sleep(100)
+        val extras = manager.activeNotifications.single { it.id == 1708 }.notification.extras
+        val hint = "请前往「我的」→「我的预约」查看详情。"
+        assertEquals(hint, extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals("体育馆 · 1号场\n2026-12-20 15:00–16:00\n$hint", extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+        manager.cancel(1708)
     }
 
     @Test fun alarmStartsBackgroundServiceAndReportsInterruptedExecution() {

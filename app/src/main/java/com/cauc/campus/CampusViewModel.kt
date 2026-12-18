@@ -33,6 +33,7 @@ import org.json.JSONObject
 enum class MainTab { HOME, SERVICES, ACCOUNT }
 enum class AcademicPage { COURSES, EXAMS, GRADES, CLASSROOMS }
 enum class CampusServicePage { SHUTTLE, LOST_AND_FOUND }
+enum class ReservationCategory { CURRENT, HISTORY }
 
 data class CampusState(
     val initialized: Boolean = false,
@@ -48,7 +49,7 @@ data class CampusState(
     val electricityPage: Boolean = false,
     val cardPage: Boolean = false,
     val venuePage: Boolean = false,
-    val venueOrdersPage: Boolean = false,
+    val reservationsPage: ReservationCategory? = null,
     val networkPage: Boolean = false,
     val homeSettingsPage: Boolean = false,
     val academicPage: AcademicPage? = null,
@@ -201,8 +202,8 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     fun tab(tab: MainTab) {
         if (state.value.busy || venueController?.state?.value?.busy == true || (state.value.networkPage && networkController?.state?.value?.busy == true) ||
             shuttleController?.state?.value?.submitting == true) return
-        if (state.value.venueOrdersPage) venueController?.closeOrders()
-        mutableState.update { it.copy(tab = tab, electricityPage = false, cardPage = false, venuePage = false, venueOrdersPage = false, networkPage = false, homeSettingsPage = false, academicPage = null,
+        if (state.value.reservationsPage != null) venueController?.closeOrders()
+        mutableState.update { it.copy(tab = tab, electricityPage = false, cardPage = false, venuePage = false, reservationsPage = null, networkPage = false, homeSettingsPage = false, academicPage = null,
             campusServicePage = null, choosingRoom = false, message = null, cardActionMessage = null) }
     }
     fun openNetwork() {
@@ -249,15 +250,26 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         val school = client ?: return
         if (venueController == null) venueController = VenueController(getApplication(), school, state.value.studentId, viewModelScope)
         else if (venueController?.state?.value?.campuses?.isEmpty() == true) venueController?.loadCampuses()
-        mutableState.update { it.copy(venuePage = true, venueOrdersPage = false, electricityPage = false, cardPage = false, networkPage = false, homeSettingsPage = false, academicPage = null, choosingRoom = false, message = null) }
+        mutableState.update { it.copy(venuePage = true, reservationsPage = null, electricityPage = false, cardPage = false, networkPage = false, homeSettingsPage = false, academicPage = null, choosingRoom = false, message = null) }
     }
-    fun openVenueOrders() {
-        if (state.value.busy || venueController?.state?.value?.busy == true) return
+    fun openReservations(category: ReservationCategory = ReservationCategory.CURRENT) {
+        val current = state.value
+        if (current.reservationsPage == category || current.busy || venueController?.state?.value?.busy == true ||
+            shuttleController?.state?.value?.busy == true) return
         val school = client ?: return
-        if (venueController == null) venueController = VenueController(getApplication(), school, state.value.studentId, viewModelScope, initialOrdersPage = true)
-        else venueController?.openOrders()
-        mutableState.update { it.copy(venueOrdersPage = true, venuePage = false, electricityPage = false, cardPage = false,
-            networkPage = false, homeSettingsPage = false, academicPage = null, choosingRoom = false, message = null) }
+        if (venueController == null) venueController = VenueController(getApplication(), school, current.studentId, viewModelScope,
+            loadCampusesInitially = false)
+        if (shuttleController == null) shuttleController = ShuttleController(CampusServicesApi(school), viewModelScope)
+        val history = category == ReservationCategory.HISTORY
+        if (current.reservationsPage == null) {
+            venueController?.refreshOrders(history)
+            shuttleController?.refreshOrders(history)
+        } else {
+            venueController?.showOrders(history)
+            shuttleController?.showOrders(history)
+        }
+        mutableState.update { it.copy(tab = MainTab.ACCOUNT, reservationsPage = category, venuePage = false, electricityPage = false, cardPage = false,
+            networkPage = false, homeSettingsPage = false, academicPage = null, campusServicePage = null, choosingRoom = false, message = null) }
     }
     fun openElectricity() = mutableState.update { it.copy(electricityPage = true, cardPage = false, networkPage = false, homeSettingsPage = false, academicPage = null, venuePage = false, choosingRoom = false, message = null) }
     fun openCard() {
@@ -277,11 +289,13 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     fun back() {
         if (state.value.busy || venueController?.state?.value?.busy == true || (state.value.networkPage && networkController?.state?.value?.busy == true) ||
             shuttleController?.state?.value?.submitting == true) return
-        if (state.value.venueOrdersPage && venueController?.state?.value?.detail != null) { venueController?.closeDetail(); return }
-        if (state.value.venueOrdersPage) venueController?.closeOrders()
+        if (state.value.reservationsPage != null) {
+            if (venueController?.state?.value?.detail != null) { venueController?.closeDetail(); return }
+            venueController?.closeOrders()
+        }
         mutableState.update {
             if (it.choosingRoom) it.copy(choosingRoom = false, message = null)
-            else it.copy(electricityPage = false, cardPage = false, venuePage = false, venueOrdersPage = false, networkPage = false, homeSettingsPage = false,
+            else it.copy(electricityPage = false, cardPage = false, venuePage = false, reservationsPage = null, networkPage = false, homeSettingsPage = false,
                 academicPage = null, campusServicePage = null, message = null, cardActionMessage = null)
         }
     }

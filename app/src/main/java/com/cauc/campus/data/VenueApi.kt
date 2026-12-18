@@ -126,7 +126,8 @@ internal class VenueApi(private val school: SchoolClient, private val portalToke
     fun book(selection: JSONObject, phone: String, stopAt: Long = Long.MAX_VALUE): VenueResult {
         if (school.isDemo) {
             val id = "demo-${demoOrders.size + 1}"
-            val order = VenueOrder(id, selection.optString("venue"), "待核销", selection.optString("date"), id, false)
+            val order = VenueOrder(id, selection.optString("venue"), "待核销", selection.optString("date"), id, false,
+                1, formatBeijing(System.currentTimeMillis(), "yyyy-MM-dd HH:mm"))
             val slot = VenueOrderSlot(selection.optString("court"), selection.optString("date"), "${selection.optString("start")}–${selection.optString("end")}", "待核销")
             demoOrders.add(0, order to slot)
             return VenueResult("success", "演示预约成功", id, slot.court)
@@ -171,10 +172,20 @@ internal class VenueApi(private val school: SchoolClient, private val portalToke
         return data.optJSONArray("data")?.objects().orEmpty().map { order(it, archived || it.optBoolean("isStore")) } to (page < data.optInt("pageCount", page))
     }
 
-    private fun order(item: JSONObject, archived: Boolean) = VenueOrder(item.optString("orderId"), item.optString("venueName"),
-        item.optString("statusC").ifBlank { if (item.optInt("status", -1) == 1) "待核销" else "状态待确认" },
-        item.optString("effectiveDate").ifBlank { item.optString("bookingDay") },
-        item.optString("orderNo").ifBlank { item.optString("orderCode") }, archived)
+    private fun order(item: JSONObject, archived: Boolean): VenueOrder {
+        val statusCode = item.optInt("status", -1)
+        val status = item.optString("statusC").ifBlank {
+            when (statusCode) {
+                1 -> "待核销"
+                2 -> "已取消"
+                else -> "状态待确认"
+            }
+        }
+        return VenueOrder(item.optString("orderId"), item.optString("venueName"), status,
+            item.optString("effectiveDate").ifBlank { item.optString("bookingDay") },
+            item.optString("orderNo").ifBlank { item.optString("orderCode") }, archived, statusCode,
+            item.optString("createTime").replace('T', ' ').take(16))
+    }
 
     private fun rawOrder(id: String, archived: Boolean): JSONObject {
         val request = JSONObject().put("isPage", false).put("conditions", JSONObject().put("orderId", id))
@@ -193,7 +204,7 @@ internal class VenueApi(private val school: SchoolClient, private val portalToke
     fun orderDetail(order: VenueOrder): VenueOrderDetail {
         if (school.isDemo) {
             val slot = demoOrders.firstOrNull { it.first.id == order.id }?.second ?: throw SchoolException("未找到演示预约")
-            return VenueOrderDetail(order, listOf(slot), true, true, false, "")
+            return VenueOrderDetail(order, listOf(slot), !order.historical, !order.historical, false, "")
         }
         val item = rawOrder(order.id, order.archived)
         var started = false
@@ -204,13 +215,18 @@ internal class VenueApi(private val school: SchoolClient, private val portalToke
             if (begin < 0 || begin <= System.currentTimeMillis()) started = true
             VenueOrderSlot(slot.optString("place"), date, span, slot.optString("orderStateC"))
         }
-        return VenueOrderDetail(order(item, order.archived), slots, !order.archived && canCancel(item),
-            !order.archived && item.optInt("status", -1) == 1, started, item.optString("orderCancelTimeZW"))
+        val updated = order(item, order.archived)
+        return VenueOrderDetail(updated, slots, !updated.historical && canCancel(item),
+            !updated.historical, started, item.optString("orderCancelTimeZW"))
     }
 
     fun cancel(order: VenueOrder): VenueResult {
+        if (order.historical) return VenueResult("failed", "此预约当前不可取消")
         if (school.isDemo) {
-            demoOrders.removeAll { it.first.id == order.id }
+            val index = demoOrders.indexOfFirst { it.first.id == order.id && !it.first.historical }
+            if (index < 0) return VenueResult("failed", "此预约当前不可取消")
+            val (record, slot) = demoOrders[index]
+            demoOrders[index] = record.copy(status = "个人取消", statusCode = 2) to slot.copy(status = "个人取消")
             return VenueResult("success", "演示预约已取消", order.code)
         }
         val item = rawOrder(order.id, false)
@@ -226,7 +242,7 @@ internal class VenueApi(private val school: SchoolClient, private val portalToke
     }
 
     fun checkInCodes(id: String): List<VenueQr> {
-        if (school.isDemo) return demoOrders.filter { it.first.id == id }.map {
+        if (school.isDemo) return demoOrders.filter { it.first.id == id && !it.first.historical }.map {
             VenueQr(it.second.court, it.second.date, it.second.time.substringBefore('–'), it.second.time.substringAfter('–'), "演示入场码", System.currentTimeMillis() + 3_600_000)
         }
         val result = mutableListOf<VenueQr>()

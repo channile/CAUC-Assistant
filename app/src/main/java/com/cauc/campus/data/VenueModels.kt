@@ -70,7 +70,12 @@ internal data class VenueSelection(val place: VenuePlace, val court: VenueCourt,
         .put("courtId", court.id).put("court", court.name).put("date", date)
         .put("start", slot.start).put("end", slot.end).put("deadline", place.deadline).put("opensAt", slot.opensAt)
 }
-internal data class VenueOrder(val id: String, val venue: String, val status: String, val date: String, val code: String, val archived: Boolean)
+internal data class VenueOrder(
+    val id: String, val venue: String, val status: String, val date: String, val code: String, val archived: Boolean,
+    val statusCode: Int, val createdAt: String,
+) {
+    val historical: Boolean get() = archived || statusCode != 1 || status.contains("取消")
+}
 internal data class VenueOrderSlot(val court: String, val date: String, val time: String, val status: String)
 internal data class VenueOrderDetail(val order: VenueOrder, val slots: List<VenueOrderSlot>, val canCancel: Boolean, val canShowQr: Boolean, val started: Boolean, val cancelUntil: String)
 internal data class VenueQr(val court: String, val date: String, val start: String, val end: String, val code: String, val expiresAt: Long)

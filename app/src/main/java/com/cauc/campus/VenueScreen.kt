@@ -86,7 +86,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.cauc.campus.data.VenueOrder
 import com.cauc.campus.data.VenuePlace
 import com.cauc.campus.data.VenueQr
 import com.cauc.campus.data.VenueSelection
@@ -118,7 +117,6 @@ internal fun VenueScreen(controller: VenueController) {
     var timeDialog by remember { mutableStateOf(false) }
     var runTime by remember { mutableStateOf("07:00") }
     var cancelTask by remember { mutableStateOf(false) }
-    var cancelOrder by remember { mutableStateOf(false) }
     val calendarRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissions ->
         calendar = permissions.values.all { it }
         calendarDenied = !calendar
@@ -197,25 +195,12 @@ internal fun VenueScreen(controller: VenueController) {
         text = { Text(stringResource(R.string.venue_confirm_task_cancel_text)) }, confirmButton = {
             TextButton(onClick = { controller.cancelTask(); cancelTask = false }) { Text(stringResource(R.string.confirm)) }
         }, dismissButton = { TextButton(onClick = { cancelTask = false }) { Text(stringResource(R.string.cancel)) } })
-    if (cancelOrder) AlertDialog(onDismissRequest = { cancelOrder = false }, title = { Text(stringResource(R.string.venue_cancel_order_question)) },
-        text = { if (state.detail?.started == true) Text(stringResource(R.string.venue_cancel_started)) }, confirmButton = {
-            TextButton(onClick = { controller.cancelOrder(); cancelOrder = false }) { Text(stringResource(R.string.venue_cancel_order)) }
-        }, dismissButton = { TextButton(onClick = { cancelOrder = false }) { Text(stringResource(R.string.cancel)) } })
-
     val width = Modifier.widthIn(max = 720.dp).fillMaxWidth()
-    if (state.ordersPage) {
-        Column(width.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (state.detail != null) VenueOrderDetailContent(state, controller, onCancel = { cancelOrder = true })
-            else VenueOrdersContent(state, controller)
-            if (state.busy) Text(stringResource(R.string.loading), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            state.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-        }
-        return
-    }
-
     Column(width.fillMaxHeight()) {
-        VenueSchedule(state, controller, Modifier.weight(1f), showNotificationHint = !controller.isDemo && !notifications,
-            onDate = { dateDialog = true }, onCancelTask = { cancelTask = true })
+        RefreshBox(state.busy, controller::refresh, Modifier.weight(1f)) {
+            VenueSchedule(state, controller, Modifier.fillMaxSize(), showNotificationHint = !controller.isDemo && !notifications,
+                onDate = { dateDialog = true }, onCancelTask = { cancelTask = true })
+        }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (state.orderCheckRequired || state.message != null || choice != null) {
             Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 3.dp) {
@@ -289,7 +274,6 @@ private fun VenueFilters(state: VenueState, controller: VenueController, onDate:
                     enabled = !state.busy, label = { Text(campus.name) })
             }
         }
-        TextButton(onClick = controller::refresh, enabled = !state.busy) { Text(stringResource(R.string.refresh)) }
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -446,33 +430,8 @@ private fun VenueSlotCell(slot: VenueSlot, sport: VenueSport, selected: Boolean,
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VenueOrdersContent(state: VenueState, controller: VenueController) {
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        listOf(R.string.venue_current_orders, R.string.venue_history_orders).forEachIndexed { index, label ->
-            SegmentedButton(selected = state.archived == (index == 1), onClick = { controller.openOrders(index == 1) },
-                enabled = !state.busy, shape = SegmentedButtonDefaults.itemShape(index, 2)) { Text(stringResource(label)) }
-        }
-    }
-    TextButton(onClick = { controller.openOrders(state.archived) }, enabled = !state.busy) { Text(stringResource(R.string.refresh)) }
-    if (state.orders.isEmpty() && !state.busy) Text(stringResource(R.string.venue_no_orders))
-    state.orders.forEach { order -> VenueOrderCard(order) { controller.detail(order) } }
-    if (state.hasMore) OutlinedButton(onClick = controller::loadOrders, enabled = !state.busy) { Text(stringResource(R.string.venue_more)) }
-}
-
-@Composable
-private fun VenueOrderCard(order: VenueOrder, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(order.venue, style = MaterialTheme.typography.titleMedium)
-            Text(order.date.take(10) + "  " + order.status)
-        }
-    }
-}
-
-@Composable
-private fun VenueOrderDetailContent(state: VenueState, controller: VenueController, onCancel: () -> Unit) {
+internal fun VenueOrderDetailContent(state: VenueState, controller: VenueController, onCancel: () -> Unit) {
     val detail = state.detail ?: return
     Text(stringResource(R.string.venue_detail), style = MaterialTheme.typography.titleLarge)
     Text(detail.order.venue + " · " + detail.order.status)

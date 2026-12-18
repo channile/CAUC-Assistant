@@ -23,6 +23,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.app.NotificationCompat
 import com.cauc.campus.MainActivity
+import com.cauc.campus.R
 import com.cauc.campus.data.SchoolClient
 import com.cauc.campus.data.VENUE_WINDOW_MS
 import com.cauc.campus.data.VenueResult
@@ -191,9 +192,10 @@ internal object VenueNotifications {
         if (status !in listOf("success", "failed", "uncertain")) return
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val title = when (status) { "success" -> "场馆预约成功"; "uncertain" -> "预约结果待确认"; else -> "场馆预约失败" }
-        val message = if (status == "success") "${job.optString("venue")} · ${job.optString("court")}\n${job.optString("date")} ${job.optString("start")}–${job.optString("end")}" else job.optString("message")
+        val message = if (status == "success") context.getString(R.string.venue_view_orders) else job.optString("message")
+        val details = if (status == "success") "${job.optString("venue")} · ${job.optString("court")}\n${job.optString("date")} ${job.optString("start")}–${job.optString("end")}\n$message" else message
         context.getSystemService(NotificationManager::class.java).notify(1708, builder(context, "venue_result").setContentTitle(title)
-            .setContentText(message).setStyle(NotificationCompat.BigTextStyle().bigText(message)).setAutoCancel(true).build())
+            .setContentText(message).setStyle(NotificationCompat.BigTextStyle().bigText(details)).setAutoCancel(true).build())
     }
 }
 

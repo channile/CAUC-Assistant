@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -15,7 +16,6 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.cauc.campus.data.AccountStore
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,7 +44,7 @@ class AccountFeaturesTest {
 
             compose.onNodeWithText("服务").performClick()
             compose.onNodeWithText("场馆预约").performScrollTo().performClick()
-            compose.waitUntil(15_000) { compose.onAllNodesWithText("预约日期", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("选择预约日期").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("我的预约").assertDoesNotExist()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("正在加载…").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithContentDescription("返回").performClick()
@@ -55,11 +55,10 @@ class AccountFeaturesTest {
                 val pixels = compose.onNodeWithTag("palette_swatch_BRAND", useUnmergedTree = true).captureToImage().toPixelMap()
                 return pixels[pixels.width / 4, pixels.height / 2]
             }
-            assertEquals(Color(0xFF485D92), brandSwatchColor())
+            compose.waitUntil(5_000) { brandSwatchColor() == Color(0xFF485D92) }
             compose.onNodeWithText("航大蓝").assertIsDisplayed().performClick().assertIsSelected()
             compose.onNodeWithText("深色").performClick().assertIsSelected()
-            compose.mainClock.advanceTimeBy(1_000)
-            assertEquals(Color(0xFFB1C5FF), brandSwatchColor())
+            compose.waitUntil(5_000) { brandSwatchColor() == Color(0xFFB1C5FF) }
             compose.onNodeWithText("松绿").performScrollTo().performClick().assertIsSelected()
             compose.onNodeWithText("完成").performScrollTo().performClick()
             compose.waitUntil(15_000) { runBlocking { store.themePalette().name == "GREEN" && store.themeMode().name == "DARK" } }

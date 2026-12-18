@@ -9,9 +9,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -96,8 +93,7 @@ internal fun NetworkScreen(controller: NetworkController) {
             }) { Text(stringResource(R.string.confirm)) }
         }, dismissButton = { TextButton(onClick = { chooseFrom = null }) { Text(stringResource(R.string.cancel)) } }) { DatePicker(picker) }
     }
-    Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Page(state.busy, controller::refresh) {
         if (controller.isDemo) Text(stringResource(R.string.demo_description), color = MaterialTheme.colorScheme.primary)
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -111,7 +107,6 @@ internal fun NetworkScreen(controller: NetworkController) {
                 }
             }
         }
-        TextButton(onClick = controller::refresh, enabled = !state.busy) { Text(stringResource(R.string.refresh)) }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.network_flow), style = MaterialTheme.typography.titleMedium)

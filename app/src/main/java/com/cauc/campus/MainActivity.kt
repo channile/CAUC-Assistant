@@ -1,6 +1,8 @@
 package com.cauc.campus
 
 import android.os.Build
+import android.os.SystemClock
+import android.widget.Toast
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -97,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.core.view.WindowCompat
 import com.cauc.campus.data.MeterMode
@@ -187,7 +190,7 @@ private fun NoticeSection(title: String, content: String) {
 }
 
 @Composable
-private fun CampusApp(viewModel: CampusViewModel) {
+private fun MainActivity.CampusApp(viewModel: CampusViewModel) {
     val state by viewModel.state.collectAsState()
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         when {
@@ -249,7 +252,7 @@ private fun LoginScreen(state: CampusState, viewModel: CampusViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MainScreen(state: CampusState, viewModel: CampusViewModel) {
+private fun MainActivity.MainScreen(state: CampusState, viewModel: CampusViewModel) {
     val venueState = viewModel.venueController?.state?.collectAsState()
     val venueBusy by remember(venueState) { derivedStateOf { venueState?.value?.busy == true } }
     val networkState = viewModel.networkController?.state?.collectAsState()?.value
@@ -257,9 +260,33 @@ private fun MainScreen(state: CampusState, viewModel: CampusViewModel) {
     val shuttleState = viewModel.shuttleController?.state?.collectAsState()?.value
     val navigationState = if (venueBusy || state.networkPage && networkState?.busy == true ||
         shuttleState?.submitting == true) state.copy(busy = true) else state
-    val nested = state.electricityPage || state.cardPage || state.venuePage || state.venueOrdersPage || state.networkPage ||
+    val nested = state.electricityPage || state.cardPage || state.venuePage || state.reservationsPage != null || state.networkPage ||
         state.homeSettingsPage || state.academicPage != null || state.campusServicePage != null
-    BackHandler(enabled = nested) { viewModel.back() }
+    var backDeadline by remember { mutableStateOf(0L) }
+    val prompt = remember {
+        Toast.makeText(this, R.string.back_again_to_home, Toast.LENGTH_SHORT)
+    }
+    LifecycleResumeEffect(nested, state.tab) {
+        onPauseOrDispose {
+            backDeadline = 0L
+            prompt.cancel()
+        }
+    }
+    BackHandler {
+        if (nested) {
+            viewModel.back()
+        } else {
+            val now = SystemClock.elapsedRealtime()
+            if (now < backDeadline) {
+                backDeadline = 0L
+                prompt.cancel()
+                moveTaskToBack(true)
+            } else {
+                backDeadline = now + 2_000L
+                prompt.show()
+            }
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
         Row(Modifier.fillMaxSize()) {
@@ -271,7 +298,7 @@ private fun MainScreen(state: CampusState, viewModel: CampusViewModel) {
                         title = { Text(if (!nested) stringResource(R.string.demo_label) else stringResource(when {
                             state.choosingRoom -> R.string.select_room
                             state.cardPage -> R.string.campus_card
-                            state.venueOrdersPage -> R.string.venue_orders
+                            state.reservationsPage != null -> R.string.venue_orders
                             state.venuePage -> R.string.venue_title
                             state.networkPage -> R.string.network_title
                             state.campusServicePage == CampusServicePage.SHUTTLE -> R.string.shuttle_title
@@ -292,10 +319,13 @@ private fun MainScreen(state: CampusState, viewModel: CampusViewModel) {
                         state.choosingRoom -> RoomScreen(state, viewModel)
                         state.electricityPage -> ElectricityScreen(state, viewModel)
                         state.cardPage -> CampusCardScreen(state, viewModel::refreshCard, viewModel::loadMoreCardTransactions, viewModel::reportCardLost)
-                        state.venueOrdersPage -> viewModel.venueController?.let { VenueScreen(it) }
+                        state.reservationsPage != null -> ReservationsScreen(state.reservationsPage, viewModel.venueController, viewModel.shuttleController,
+                            viewModel::openReservations)
                         state.venuePage -> viewModel.venueController?.let { VenueScreen(it) }
                         state.networkPage -> viewModel.networkController?.let { NetworkScreen(it) }
-                        state.campusServicePage == CampusServicePage.SHUTTLE -> viewModel.shuttleController?.let { ShuttleScreen(it) }
+                        state.campusServicePage == CampusServicePage.SHUTTLE -> viewModel.shuttleController?.let {
+                            ShuttleScreen(it, state.demo) { viewModel.openReservations() }
+                        }
                         state.campusServicePage == CampusServicePage.LOST_AND_FOUND -> viewModel.lostAndFoundController?.let { LostAndFoundScreen(it) }
                         state.homeSettingsPage -> HomeSettingsScreen(state, viewModel)
                         state.academicPage != null -> viewModel.academicController?.let { AcademicScreen(it, state.academicPage) }
@@ -303,7 +333,8 @@ private fun MainScreen(state: CampusState, viewModel: CampusViewModel) {
                             viewModel::openNetwork, viewModel::openVenue, viewModel::openHomeSettings, networkState?.flow, academicState, viewModel::openAcademic,
                             networkBalance = networkState?.balance)
                         state.tab == MainTab.SERVICES -> ServicesScreen(state, viewModel)
-                        else -> AccountScreen(if (networkState?.busy == true) state.copy(busy = true) else state, viewModel, academicState)
+                        else -> AccountScreen(if (networkState?.busy == true || shuttleState?.busy == true || venueBusy) state.copy(busy = true) else state,
+                            viewModel, academicState)
                     }
                 }
             }
@@ -332,9 +363,23 @@ private fun androidx.compose.foundation.layout.ColumnScope.RailItems(state: Camp
 }
 
 @Composable
-internal fun Page(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+internal fun RefreshBox(busy: Boolean, onRefresh: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = busy,
+        onRefresh = { if (!busy) onRefresh() },
+        modifier = modifier.fillMaxSize().testTag("pullRefresh"),
+        contentAlignment = Alignment.TopCenter
+    ) { content() }
+}
+
+@Composable
+internal fun Page(busy: Boolean = false, onRefresh: (() -> Unit)? = null, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    val body = @Composable {
+        Column(Modifier.widthIn(max = 720.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
+    }
+    if (onRefresh == null) body() else RefreshBox(busy, onRefresh, content = body)
 }
 
 internal fun greetingForHour(hour: Int): Int = when (hour) {
@@ -576,7 +621,7 @@ internal fun CampusCardScreen(state: CampusState, refresh: () -> Unit, loadMore:
             dismissButton = { TextButton(onClick = { confirmLoss = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
-    Page {
+    Page(state.busy, refresh) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.card_balance), style = MaterialTheme.typography.titleMedium)
@@ -627,7 +672,6 @@ internal fun CampusCardScreen(state: CampusState, refresh: () -> Unit, loadMore:
         if (state.busy) Text(stringResource(R.string.loading), color = MaterialTheme.colorScheme.onSurfaceVariant)
         state.message?.let { ErrorText(it) }
         state.cardActionMessage?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        OutlinedButton(onClick = refresh, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.refresh)) }
         OutlinedButton(onClick = { confirmLoss = true },
             enabled = !state.busy && state.campusCard?.let { it.account.isNotBlank() && it.lost != true } == true,
             modifier = Modifier.fillMaxWidth()) {
@@ -640,13 +684,11 @@ internal fun CampusCardScreen(state: CampusState, refresh: () -> Unit, loadMore:
 private fun AccountScreen(state: CampusState, viewModel: CampusViewModel, academic: AcademicState?) {
     var showAppearance by rememberSaveable { mutableStateOf(false) }
     if (showAppearance) AppearanceSheet(state.themePalette, state.themeMode, viewModel::themePalette, viewModel::themeMode) { showAppearance = false }
-    Page {
+    Page(academic?.busy == true, { viewModel.academicController?.refresh() }) {
         Spacer(Modifier.size(8.dp))
         Text(stringResource(R.string.account), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        AcademicProfileCard(state, academic, onVerify = { viewModel.academicController?.verifyGraduate(it) }) {
-            viewModel.academicController?.refresh()
-        }
-        Card(onClick = viewModel::openVenueOrders, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+        AcademicProfileCard(state, academic, onVerify = { viewModel.academicController?.verifyGraduate(it) })
+        Card(onClick = { viewModel.openReservations() }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(R.drawable.ic_event), null, tint = MaterialTheme.colorScheme.primary)
                 Text(stringResource(R.string.venue_orders), Modifier.padding(start = 16.dp), style = MaterialTheme.typography.titleMedium)
@@ -771,7 +813,7 @@ private fun AppearanceSheet(palette: ThemePalette, mode: ThemeMode, onPalette: (
 
 @Composable
 private fun ElectricityScreen(state: CampusState, viewModel: CampusViewModel) {
-    Page {
+    Page(state.busy, viewModel::refresh) {
         val room = state.room
         if (room == null) {
             Text(stringResource(R.string.no_room), style = MaterialTheme.typography.bodyLarge)
@@ -791,7 +833,6 @@ private fun ElectricityScreen(state: CampusState, viewModel: CampusViewModel) {
             if (state.busy) Text(stringResource(R.string.loading), color = MaterialTheme.colorScheme.onSurfaceVariant)
             state.message?.let { ErrorText(it) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = viewModel::refresh, enabled = !state.busy) { Text(stringResource(R.string.refresh)) }
                 OutlinedButton(onClick = viewModel::chooseRoom, enabled = !state.busy) { Text(stringResource(R.string.change_room)) }
             }
         }

@@ -13,9 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -101,8 +98,12 @@ internal fun AcademicScreen(controller: AcademicController, page: AcademicPage) 
             Column { Text(stringResource(R.string.academic_date_help), modifier = Modifier.padding(horizontal = 24.dp)); DatePicker(picker) }
         }
     }
-    Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val refresh: (() -> Unit)? = when (page) {
+        AcademicPage.GRADES -> if (state.graduateVerification == null) ({ controller.grades() }) else null
+        AcademicPage.CLASSROOMS -> null
+        else -> controller::refresh
+    }
+    Page(state.busy, refresh) {
         if (controller.type == StudentType.POSTGRADUATE) {
             if (page != AcademicPage.GRADES) {
                 OptionField(stringResource(R.string.academic_term), state.graduateTerms.firstOrNull { it.id == state.graduateTermId },
@@ -137,7 +138,6 @@ internal fun AcademicScreen(controller: AcademicController, page: AcademicPage) 
                 if (state.courses != null && courses.isEmpty()) Text(stringResource(R.string.academic_no_courses))
                 courses.sortedWith(compareBy({ it.weekday }, { it.firstPeriod })).forEach { CourseCard(it, showDay = true) }
                 state.coursesError?.let { AcademicError(it) }
-                TextButton(onClick = controller::refresh, enabled = !state.busy) { Text(stringResource(R.string.refresh)) }
             }
             AcademicPage.EXAMS -> {
                 if (state.exams?.isEmpty() == true) Text(stringResource(R.string.academic_no_exams))
@@ -146,7 +146,6 @@ internal fun AcademicScreen(controller: AcademicController, page: AcademicPage) 
                 (upcoming + past.sortedWith(compareByDescending<AcademicExam> { it.date }.thenByDescending { it.time }))
                     .forEach { ExamCard(it) }
                 state.examsError?.let { AcademicError(it) }
-                TextButton(onClick = controller::refresh, enabled = !state.busy) { Text(stringResource(R.string.refresh)) }
             }
             AcademicPage.GRADES -> {
                 if (controller.type == StudentType.POSTGRADUATE) {
@@ -157,7 +156,6 @@ internal fun AcademicScreen(controller: AcademicController, page: AcademicPage) 
                 }
                 state.gradesError?.let { AcademicError(it) }
                 if (state.gradeMore) OutlinedButton(onClick = { controller.grades(true) }, enabled = !state.busy) { Text(stringResource(R.string.venue_more)) }
-                TextButton(onClick = { controller.grades() }, enabled = !state.busy && state.graduateVerification == null) { Text(stringResource(R.string.refresh)) }
             }
             AcademicPage.CLASSROOMS -> ClassroomSection(state, controller::classrooms)
         }
@@ -314,7 +312,7 @@ private fun ExamCard(exam: AcademicExam) {
 private fun AcademicError(error: String) { Text(error, color = MaterialTheme.colorScheme.error) }
 
 @Composable
-internal fun AcademicProfileCard(campus: CampusState, state: AcademicState?, onVerify: (String) -> Unit = {}, onRefresh: () -> Unit) {
+internal fun AcademicProfileCard(campus: CampusState, state: AcademicState?, onVerify: (String) -> Unit = {}) {
     Card(Modifier.fillMaxWidth().testTag("student_profile")) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -324,7 +322,6 @@ internal fun AcademicProfileCard(campus: CampusState, state: AcademicState?, onV
                     Text(listOf(campus.studentId, type).filter { it.isNotBlank() }.joinToString(" · "),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                TextButton(onClick = onRefresh, enabled = state?.busy != true) { Text(stringResource(R.string.refresh)) }
             }
             state?.profile?.let { profile ->
                 if (profile.college.isNotBlank()) Text(stringResource(R.string.academic_college, profile.college))

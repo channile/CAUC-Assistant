@@ -1,7 +1,12 @@
 package com.cauc.campus
 
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -63,6 +68,13 @@ class DemoModeTest {
 
         val now = System.currentTimeMillis()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("正在加载…").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("查看通勤车运行时刻表").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("通勤车运行时刻表，第 1 张").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("通勤车运行时刻表，第 1 张").assertIsDisplayed()
+        compose.onNodeWithText("下一张").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("通勤车运行时刻表，第 2 张").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("通勤车运行时刻表，第 2 张").assertIsDisplayed()
+        compose.onNodeWithText("关闭").performClick()
         compose.onNodeWithText(formatBeijing(now, "yyyy-MM-dd")).performScrollTo().performClick()
         compose.onNodeWithText("确定").assertIsDisplayed()
         compose.onNodeWithText("取消").performClick()
@@ -85,7 +97,35 @@ class DemoModeTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText("已预约").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("已预约").performScrollTo().assertIsDisplayed()
 
+        compose.onNodeWithText("我的").performClick()
+        compose.onNodeWithText("我的预约").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("已预约").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("正在加载…").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("当前预约").assertIsSelected()
+        compose.onNodeWithText("场馆预约").assertDoesNotExist()
+        compose.onNodeWithText("班车预约").assertDoesNotExist()
+        compose.onNodeWithText("东丽校区 → 宁河校区").assertIsDisplayed()
+        compose.onNodeWithText("已预约").assertIsDisplayed()
+        compose.onNodeWithTag("pullRefresh").performTouchInput { swipeDown() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("已预约").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("正在加载…").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("取消预约").performScrollTo().performClick()
+        compose.onNodeWithText("确认取消此班车预约？").assertIsDisplayed()
+        compose.onNodeWithText("确认取消").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("暂无预约记录").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("已取消").assertDoesNotExist()
+        compose.onNodeWithText("历史预约").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("已取消").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("正在加载…").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("东丽校区 → 宁河校区").assertIsDisplayed()
+        compose.onNodeWithText("取消预约").assertDoesNotExist()
+        compose.onNodeWithTag("pullRefresh").performTouchInput { swipeDown() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("已取消").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("正在加载…").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("当前预约").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("暂无预约记录").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithText("服务").performClick()
         compose.onNodeWithText("失物招领").performScrollTo().performClick()
         compose.onNodeWithText("失物招领 · 演示模式").assertIsDisplayed()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("李同学").fetchSemanticsNodes().isNotEmpty() }

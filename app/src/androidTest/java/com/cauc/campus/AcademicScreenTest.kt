@@ -75,7 +75,7 @@ class AcademicScreenTest {
             CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
         compose.setContent {
             val state by controller.state.collectAsState()
-            CampusTheme { AcademicProfileCard(CampusState(studentId = "演示账号", studentType = StudentType.POSTGRADUATE), state) { controller.refresh() } }
+            CampusTheme { AcademicProfileCard(CampusState(studentId = "演示账号", studentType = StudentType.POSTGRADUATE), state) }
         }
         compose.waitUntil(15_000) { !controller.state.value.busy && controller.state.value.profile != null }
         compose.onNodeWithText("演示用户").assertIsDisplayed()
@@ -111,11 +111,10 @@ class AcademicScreenTest {
             Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
         }
         var submitted = ""
-        var refreshed = false
         val campus = CampusState(studentId = "20260001", studentType = StudentType.POSTGRADUATE)
         compose.setContent {
             CampusTheme {
-                AcademicProfileCard(campus, AcademicState(graduateVerification = image), onVerify = { submitted = it }) { refreshed = true }
+                AcademicProfileCard(campus, AcademicState(graduateVerification = image), onVerify = { submitted = it })
             }
         }
         compose.onNodeWithTag("student_profile").assert(hasAnyDescendant(hasText("20260001 · 研究生")))
@@ -123,8 +122,7 @@ class AcademicScreenTest {
         compose.onNodeWithText("验证码").performTextInput("1234")
         compose.onNodeWithText("验证").performClick()
         compose.runOnIdle { assertEquals("1234", submitted) }
-        compose.onNodeWithText("刷新").performClick()
-        compose.runOnIdle { assertEquals(true, refreshed) }
+        compose.onNodeWithText("刷新").assertDoesNotExist()
     }
 
     @Test fun graduateExamScreenShowsRoomAndKeepsUpcomingExamsWhenBrowsingOlderTerms() {

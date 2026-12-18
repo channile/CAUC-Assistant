@@ -3,6 +3,7 @@
     <string name="confirm">确定</string>
     <string name="venue_intro">羽毛球、健身房场次和预约管理</string>
     <string name="venue_orders">我的预约</string>
+    <string name="venue_view_orders">请前往「我的」→「我的预约」查看详情。</string>
     <string name="venue_sport">项目</string>
     <string name="venue_campus">校区</string>
     <string name="venue_date">预约日期</string>
