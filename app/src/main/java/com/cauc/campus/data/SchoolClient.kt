@@ -3,6 +3,7 @@ package com.cauc.campus.data
 import android.util.Base64
 import org.json.JSONObject
 import java.io.IOException
+import java.math.BigDecimal
 import java.math.BigInteger
 import java.net.CookieManager
 import java.net.CookiePolicy
@@ -103,6 +104,23 @@ internal class SchoolClient(
 
     internal fun venueRequest(url: String, method: String = "GET", headers: Map<String, String> = emptyMap(), body: String? = null) =
         send(url, method, headers, body)
+
+    internal fun shuttleLoginCode(): String = token ?: throw SchoolException("请重新登录")
+
+    internal fun portalAppEntry(appId: Int): URI? {
+        val auth = token ?: throw SchoolException("请重新登录")
+        val query = form("appId" to appId.toString(), "type" to "app", "nodeId" to (-appId).toString(), "synjones-auth" to auth)
+        val url = "https://ec.cauc.edu.cn/berserker-base/redirect?$query"
+        val response = send(url, headers = mapOf("synjones-auth" to "bearer $auth", "synAccessSource" to "app",
+            "X-Requested-With" to "com.synjones.xuepay.cauc", "Cookie" to "synjones-auth=${encode(auth)}"))
+        if (response.status == 401) throw SchoolException("学校门户会话已失效，请重新登录")
+        return response.header("Location")?.takeIf { response.status in 300..399 }?.let { URI(url).resolve(it) }
+    }
+
+    internal fun campusH5Request(url: String, headers: Map<String, String>, body: JSONObject): HttpResponse {
+        val auth = token ?: throw SchoolException("请重新登录")
+        return send(url, "POST", headers + ("Cookie" to "synjones-auth=${encode(auth)}"), body.toString())
+    }
 
     internal fun campusNetworkRequest(url: String) = transport.request(url)
 
@@ -214,6 +232,15 @@ internal class SchoolClient(
         )
     }
 
+    fun networkBalance(): BigDecimal {
+        if (isDemo) return BigDecimal("20.00")
+        val result = ecardQuery("query_net_info", JSONObject().put("aid", "0030000000000301")
+            .put("account", account()).put("payacc", studentId))
+        return Regex("账户余额为\\s*([+-]?\\d+(?:\\.\\d+)?)\\s*元").find(result.optString("errmsg"))
+            ?.groupValues?.get(1)?.toBigDecimalOrNull()
+            ?: throw SchoolException("学校未返回校园网余额，请刷新后重试")
+    }
+
     fun cardStatistics(now: Long = System.currentTimeMillis()): CardStatistics {
         if (isDemo) return CardStatistics(20000, 7655)
         val (from, to) = cardMonthRange(now)
@@ -309,6 +336,7 @@ internal class SchoolClient(
         return ecardQuery(query, params)
     }
 
+    @Synchronized
     private fun account(): String {
         account?.let { return it }
         val result = ecardQuery("query_card", JSONObject().put("idtype", "sno").put("id", studentId))
@@ -318,6 +346,7 @@ internal class SchoolClient(
         return value
     }
 
+    @Synchronized
     private fun ecardQuery(query: String, params: JSONObject): JSONObject {
         ensureElectricitySession()
         val base = "http://ec.cauc.edu.cn:8088"

@@ -1,7 +1,16 @@
 package com.cauc.campus
 
 import android.graphics.Bitmap
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.util.Base64
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
@@ -9,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -28,10 +38,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.ZipFile
 
 @RunWith(AndroidJUnit4::class)
 class AcademicScreenTest {
@@ -111,6 +125,76 @@ class AcademicScreenTest {
         compose.runOnIdle { assertEquals("1234", submitted) }
         compose.onNodeWithText("刷新").performClick()
         compose.runOnIdle { assertEquals(true, refreshed) }
+    }
+
+    @Test fun graduateExamScreenShowsRoomAndKeepsUpcomingExamsWhenBrowsingOlderTerms() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val controller = AcademicController(SchoolClient.demo(), StudentType.POSTGRADUATE, "graduate-exam-test", AccountStore(context),
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+        compose.setContent { CampusTheme { AcademicScreen(controller, AcademicPage.EXAMS) } }
+        compose.waitUntil(15_000) { !controller.state.value.busy && controller.state.value.exams != null }
+        val overview = controller.state.value.overview
+        val terms = controller.state.value.graduateTerms
+        compose.onNodeWithText("学术英语").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("教学楼 305 · 座区：A区").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(terms.last().label).performScrollTo().performClick()
+        compose.onNodeWithText(terms.first().label).performClick()
+        compose.waitUntil(15_000) { !controller.state.value.busy && controller.state.value.exams != null }
+        assertEquals(terms.first().id, controller.state.value.graduateTermId)
+        assertSame(overview, controller.state.value.overview)
+        assertEquals(false, controller.state.value.exams!!.single().isUpcoming())
+    }
+
+    @Test fun graduateGradesCanBeFilteredByTheirOwnTerm() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val controller = AcademicController(SchoolClient.demo(), StudentType.POSTGRADUATE, "graduate-grade-test", AccountStore(context),
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+        compose.setContent { CampusTheme { AcademicScreen(controller, AcademicPage.GRADES) } }
+        compose.waitUntil(15_000) { !controller.state.value.busy && controller.state.value.grades != null }
+        val grades = controller.state.value.grades!!
+        compose.onNodeWithText("航空工程研究方法").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("学术英语").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("全部学期").performScrollTo().performClick()
+        compose.onNode(hasText(grades.last().term) and hasClickAction()).performClick()
+        compose.onNodeWithText("航空工程研究方法").assertDoesNotExist()
+        compose.onNodeWithText("学术英语").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("获取学分：2.0 · 学时：32 · 公共必修课").performScrollTo().assertIsDisplayed()
+        assertEquals("current", controller.state.value.graduateTermId)
+    }
+
+    @Test fun graduateGradeExportUsesTheSelectedTerm() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val controller = AcademicController(SchoolClient.demo(), StudentType.POSTGRADUATE, "graduate-export-test", AccountStore(context),
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+        val file = File.createTempFile("grades-", ".xlsx", context.cacheDir)
+        var filename = ""
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                    filename = contract.createIntent(context, input).getStringExtra(Intent.EXTRA_TITLE).orEmpty()
+                    dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
+                }
+            }
+        }
+        try {
+            compose.setContent {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                    CampusTheme { AcademicScreen(controller, AcademicPage.GRADES) }
+                }
+            }
+            compose.waitUntil(15_000) { !controller.state.value.busy && controller.state.value.grades != null }
+            val term = controller.state.value.grades!!.last().term
+            compose.onNodeWithText("全部学期").performScrollTo().performClick()
+            compose.onNode(hasText(term) and hasClickAction()).performClick()
+            compose.onNodeWithText("导出成绩信息").performScrollTo().performClick()
+            compose.waitUntil(15_000) { runCatching { ZipFile(file).use { it.getEntry("xl/worksheets/sheet1.xml") != null } }.getOrDefault(false) }
+            assertEquals("学生成绩信息-$term.xlsx", filename)
+            val sheet = ZipFile(file).use { zip -> zip.getInputStream(zip.getEntry("xl/worksheets/sheet1.xml")).bufferedReader().use { it.readText() } }
+            assertTrue(sheet.contains("学术英语"))
+            assertFalse(sheet.contains("航空工程研究方法"))
+        } finally {
+            file.delete()
+        }
     }
 
     @Test fun undergraduateClassroomSearchKeepsCurrentTermOverviewWhenBrowsingOlderTerms() {

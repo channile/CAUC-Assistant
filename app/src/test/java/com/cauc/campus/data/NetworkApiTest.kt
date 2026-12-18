@@ -1,5 +1,6 @@
 package com.cauc.campus.data
 
+import com.cauc.campus.networkDescriptionText
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,6 +66,15 @@ class NetworkApiTest {
         assertEquals("sid-1", devices.getOrThrow().single().sessionId)
     }
 
+    @Test fun `plan description identifies the monthly allowance and preserves complete descriptions`() {
+        val server = NetworkSchool(description = "0.001元/M，20")
+        val flow = NetworkApi(SchoolClient(server), "20250001", "example-password").flow()
+        assertEquals("0.001元/M，20", flow.description)
+        assertEquals("套餐标称费率 0.001 元/MB · 每月免费流量 20 GB", networkDescriptionText(flow.description))
+        assertEquals("套餐标称费率 0.001 元/MB · 每月免费流量 40 GB", networkDescriptionText("0.001元/M, 40"))
+        assertEquals("0.001元/M，20GB", networkDescriptionText("0.001元/M，20GB"))
+    }
+
     @Test fun `demo actions and home layout remain local`() {
         val school = SchoolClient.demo()
         val api = school.networkApi()
@@ -83,7 +93,8 @@ class NetworkApiTest {
     }
 }
 
-private class NetworkSchool(private val captcha: Boolean = false, private val historyUser: String = "20250001", private val missingFlow: Boolean = false) : SchoolTransport {
+private class NetworkSchool(private val captcha: Boolean = false, private val historyUser: String = "20250001", private val missingFlow: Boolean = false,
+    private val description: String = "套餐") : SchoolTransport {
     var selfParams = emptyMap<String, String>()
     var portalParams = emptyMap<String, String>()
     var offlineSession = ""
@@ -105,7 +116,7 @@ private class NetworkSchool(private val captcha: Boolean = false, private val hi
             "/Self/login/" -> response("<input name=\"checkcode\" value=\"check-value\"><div class=\"${if (captcha) "show" else "hide"}\" id=\"randomDiv\">")
             "/Self/login/randomCode" -> response("captcha-image")
             "/Self/login/verify" -> { selfParams = params; HttpResponse(302, "", mapOf("Location" to listOf("/Self/dashboard"))) }
-            "/Self/dashboard" -> response(if (missingFlow) "getOnlineList" else "var leftFlow=12500; var useFlow=2500; var userGroupDescription='套餐'; getOnlineList")
+            "/Self/dashboard" -> response(if (missingFlow) "getOnlineList" else "var leftFlow=12500; var useFlow=2500; var userGroupDescription='$description'; getOnlineList")
             "/Self/dashboard/getOnlineList" -> response("[{\"sessionId\":\"sid-1\",\"hostName\":\"phone\",\"terminalType\":\"#手机\",\"ip\":\"10.1.2.3\"}]")
             "/Self/dashboard/tooffline" -> { offlineSession = params["sessionid"].orEmpty(); response("{\"success\":true}") }
             "/Self/bill/getUserOnlineLog" -> response(JSONObject().put("total", 40).put("rows", org.json.JSONArray().put(

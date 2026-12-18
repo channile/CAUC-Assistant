@@ -2,6 +2,9 @@ package com.cauc.campus
 
 import android.graphics.BitmapFactory
 import android.util.Base64
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,25 +32,34 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.cauc.campus.data.AcademicCourse
 import com.cauc.campus.data.AcademicExam
+import com.cauc.campus.data.AcademicGrade
 import com.cauc.campus.data.ClassroomCampus
 import com.cauc.campus.data.ClassroomQuery
+import com.cauc.campus.data.GRADE_WORKBOOK_MIME
 import com.cauc.campus.data.StudentType
 import com.cauc.campus.data.beijingTime
 import com.cauc.campus.data.currentDate
 import com.cauc.campus.data.periodLabel
 import com.cauc.campus.data.weekOf
 import com.cauc.campus.data.weekday
+import com.cauc.campus.data.writeGraduateGradeWorkbook
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,8 +82,9 @@ private fun dayTitle(day: Int): Int = when (day) {
 internal fun AcademicScreen(controller: AcademicController, page: AcademicPage) {
     val state by controller.state.collectAsState()
     var dateDialog by remember { mutableStateOf(false) }
-    LaunchedEffect(page, state.busy, state.grades, state.gradesError, state.term) {
-        if (page == AcademicPage.GRADES && !state.busy && state.grades == null && state.gradesError == null) controller.grades()
+    LaunchedEffect(page, state.busy, state.grades, state.gradesError, state.term, state.graduateVerification) {
+        if (page == AcademicPage.GRADES && !state.busy && state.grades == null && state.gradesError == null &&
+            state.graduateVerification == null) controller.grades()
     }
     if (dateDialog) {
         val initial = state.start ?: currentDate()
@@ -91,8 +104,10 @@ internal fun AcademicScreen(controller: AcademicController, page: AcademicPage) 
     Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (controller.type == StudentType.POSTGRADUATE) {
-            OptionField(stringResource(R.string.academic_term), state.graduateTerms.firstOrNull { it.id == state.graduateTermId },
-                state.graduateTerms, !state.busy, { it.label }, controller::graduateTerm)
+            if (page != AcademicPage.GRADES) {
+                OptionField(stringResource(R.string.academic_term), state.graduateTerms.firstOrNull { it.id == state.graduateTermId },
+                    state.graduateTerms, !state.busy, { it.label }, controller::graduateTerm)
+            }
             state.graduateVerification?.let { GraduateVerification(it, controller::verifyGraduate, !state.busy) }
         } else {
             Text(state.term.label, style = MaterialTheme.typography.titleMedium)
@@ -134,26 +149,94 @@ internal fun AcademicScreen(controller: AcademicController, page: AcademicPage) 
                 TextButton(onClick = controller::refresh, enabled = !state.busy) { Text(stringResource(R.string.refresh)) }
             }
             AcademicPage.GRADES -> {
-                if (state.grades?.isEmpty() == true) Text(stringResource(R.string.academic_no_grades))
-                state.grades?.forEach { grade ->
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(grade.name, style = MaterialTheme.typography.titleMedium)
-                            Text(grade.score.ifBlank { "—" }, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-                            val details = listOf(grade.credit.takeIf { it.isNotBlank() }?.let { stringResource(R.string.academic_credit, it) },
-                                grade.gradePoint.takeIf { it.isNotBlank() }?.let { stringResource(R.string.academic_point, it) }, grade.courseType.takeIf { it.isNotBlank() })
-                            Text(details.filterNotNull().joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+                if (controller.type == StudentType.POSTGRADUATE) {
+                    GraduateGrades(state)
+                } else {
+                    if (state.grades?.isEmpty() == true) Text(stringResource(R.string.academic_no_grades))
+                    state.grades?.forEach { GradeCard(it, graduate = false) }
                 }
                 state.gradesError?.let { AcademicError(it) }
                 if (state.gradeMore) OutlinedButton(onClick = { controller.grades(true) }, enabled = !state.busy) { Text(stringResource(R.string.venue_more)) }
-                TextButton(onClick = { controller.grades() }, enabled = !state.busy) { Text(stringResource(R.string.refresh)) }
+                TextButton(onClick = { controller.grades() }, enabled = !state.busy && state.graduateVerification == null) { Text(stringResource(R.string.refresh)) }
             }
             AcademicPage.CLASSROOMS -> ClassroomSection(state, controller::classrooms)
         }
         if (state.busy) Text(stringResource(R.string.loading), color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun GraduateGrades(state: AcademicState) {
+    val grades = state.grades ?: return
+    var selectedTerm by rememberSaveable { mutableStateOf("") }
+    val terms = grades.map { it.term }.filter { it.isNotBlank() }.distinct()
+    val term = selectedTerm.takeIf { it in terms }.orEmpty()
+    val allTerms = stringResource(R.string.academic_all_terms)
+    if (terms.isNotEmpty()) {
+        OptionField(stringResource(R.string.academic_term), term, listOf("") + terms, !state.busy,
+            { it.ifBlank { allTerms } }) { selectedTerm = it }
+    }
+    val visibleGrades = grades.filter { term.isBlank() || it.term == term }
+    GradeExportButton(visibleGrades, term.ifBlank { allTerms }, !state.busy)
+    if (grades.isEmpty()) Text(stringResource(R.string.academic_no_personal_grades))
+    visibleGrades.groupBy { it.term }.forEach { (label, items) ->
+        if (term.isBlank() && label.isNotBlank()) Text(label, style = MaterialTheme.typography.titleMedium)
+        items.forEach { GradeCard(it, graduate = true) }
+    }
+}
+
+@Composable
+private fun GradeExportButton(grades: List<AcademicGrade>, term: String, enabled: Boolean) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var exporting by remember { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(GRADE_WORKBOOK_MIME)) { uri ->
+        if (uri != null) {
+            exporting = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val output = context.contentResolver.openOutputStream(uri) ?: throw IOException("无法打开导出文件")
+                        output.use { writeGraduateGradeWorkbook(grades, it) }
+                    }
+                }
+                exporting = false
+                Toast.makeText(context, if (result.isSuccess) R.string.academic_export_success else R.string.academic_export_failed,
+                    Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val filename = stringResource(R.string.academic_export_filename, term)
+    OutlinedButton(onClick = { launcher.launch(filename) }, enabled = enabled && !exporting && grades.isNotEmpty()) {
+        Text(stringResource(R.string.academic_export_grades))
+    }
+}
+
+@Composable
+private fun GradeCard(grade: AcademicGrade, graduate: Boolean) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(grade.name, style = MaterialTheme.typography.titleMedium)
+            if (grade.courseCode.isNotBlank()) Text(grade.courseCode, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(grade.score.ifBlank { "—" }, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+            val details = listOf(
+                grade.credit.takeIf { it.isNotBlank() }?.let {
+                    stringResource(if (graduate) R.string.academic_earned_credit else R.string.academic_credit, it)
+                },
+                grade.gradePoint.takeIf { it.isNotBlank() }?.let { stringResource(R.string.academic_point, it) },
+                grade.hours.takeIf { it.isNotBlank() }?.let { stringResource(R.string.academic_hours, it) },
+                grade.courseType.takeIf { it.isNotBlank() },
+            ).filterNotNull().joinToString(" · ")
+            if (details.isNotEmpty()) Text(details, style = MaterialTheme.typography.bodySmall)
+            val examDetails = listOf(
+                grade.examSource.takeIf { it.isNotBlank() }?.let { stringResource(R.string.academic_exam_source, it) },
+                grade.examStatus.takeIf { it.isNotBlank() }?.let { stringResource(R.string.academic_exam_status, it) },
+            ).filterNotNull().joinToString(" · ")
+            if (examDetails.isNotEmpty()) Text(examDetails, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (grade.note.isNotBlank()) Text(stringResource(R.string.academic_grade_note, grade.note), style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
@@ -215,9 +298,13 @@ private fun ExamCard(exam: AcademicExam) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(exam.name, style = MaterialTheme.typography.titleMedium)
-            Text(listOf(exam.date, exam.time).filter { it.isNotBlank() }.joinToString("  "))
+            if (exam.courseCode.isNotBlank()) Text(exam.courseCode, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val dateTime = listOf(exam.date, exam.time).filter { it.isNotBlank() }.joinToString("  ")
+            if (dateTime.isNotBlank()) Text(dateTime)
             val seat = exam.seat.takeIf { it.isNotBlank() }?.let { stringResource(R.string.academic_seat, it) }.orEmpty()
-            val details = listOf(exam.room, seat, exam.label).filter { it.isNotBlank() }.joinToString(" · ")
+            val zone = exam.zone.takeIf { it.isNotBlank() }?.let { stringResource(R.string.academic_zone, it) }.orEmpty()
+            val details = listOf(exam.room, seat, zone, exam.label).filter { it.isNotBlank() }.joinToString(" · ")
             if (details.isNotEmpty()) Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

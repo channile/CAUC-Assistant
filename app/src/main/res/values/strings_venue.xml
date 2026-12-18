@@ -7,6 +7,10 @@
     <string name="venue_campus">校区</string>
     <string name="venue_date">预约日期</string>
     <string name="venue_choose_date">选择预约日期</string>
+    <string name="venue_today">今天</string>
+    <string name="venue_tomorrow">明天</string>
+    <string name="venue_swipe">左右滑动查看更多场地</string>
+    <string name="venue_clear">清除</string>
     <string name="venue_empty">当天暂无场地时段</string>
     <string name="venue_unavailable">暂时无法读取场馆时段</string>
     <string name="venue_court">场地</string>

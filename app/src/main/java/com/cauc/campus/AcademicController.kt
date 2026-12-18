@@ -5,6 +5,7 @@ import com.cauc.campus.data.AcademicApi
 import com.cauc.campus.data.AcademicCourse
 import com.cauc.campus.data.AcademicExam
 import com.cauc.campus.data.AcademicGrade
+import com.cauc.campus.data.AcademicGradePage
 import com.cauc.campus.data.AcademicTerm
 import com.cauc.campus.data.Classroom
 import com.cauc.campus.data.ClassroomQuery
@@ -82,34 +83,46 @@ internal class AcademicController(private val school: SchoolClient, val type: St
         scope.launch {
             try {
                 if (graduate != null) {
-                    val (profile, schedule) = withContext(Dispatchers.IO) {
+                    val (profile, schedule, exams) = withContext(Dispatchers.IO) {
                         val result = runCatching { if (api is GraduateApi) api.profile(verificationCode) else api.profile() }
                         val timetable = result.fold(
                             onSuccess = { runCatching { graduate.schedule(current.graduateTermId) } },
                             onFailure = { Result.failure(it) },
                         )
-                        result to timetable
+                        val verification = timetable.exceptionOrNull() as? GraduateVerificationRequired
+                        val examSchedule = if (verification != null) Result.failure(verification) else result.fold(
+                            onSuccess = { runCatching { graduate.exams(current.graduateTermId) } },
+                            onFailure = { Result.failure(it) },
+                        )
+                        Triple(result, timetable, examSchedule)
                     }
-                    val error = profile.exceptionOrNull() ?: schedule.exceptionOrNull()
-                    val verification = error as? GraduateVerificationRequired
-                    val courseError = error?.let { if (verification != null) "请完成研究生系统验证" else message(it) }
+                    val verification = listOfNotNull(profile.exceptionOrNull(), schedule.exceptionOrNull(), exams.exceptionOrNull())
+                        .filterIsInstance<GraduateVerificationRequired>().firstOrNull()
+                    val courseError = schedule.exceptionOrNull()?.let { if (it is GraduateVerificationRequired) "请完成研究生系统验证" else message(it) }
+                    val examsError = exams.exceptionOrNull()?.let { if (it is GraduateVerificationRequired) "请完成研究生系统验证" else message(it) }
                     val timetable = schedule.getOrNull()
+                    val examSchedule = exams.getOrNull()
+                    val selectedTerm = timetable?.term?.id ?: examSchedule?.term?.id
+                    val currentTerm = timetable?.currentTermId ?: examSchedule?.currentTermId
                     mutable.update { previous ->
-                        val isCurrent = timetable?.let { it.term.id == it.currentTermId }
+                        val isCurrent = selectedTerm?.let { it == currentTerm }
                             ?: (current.graduateTermId == null || current.graduateTermId == current.graduateCurrentTermId)
                         val start = timetable?.dates?.firstOrNull()?.firstOrNull()
-                        val overview = if (isCurrent) AcademicOverview(start, timetable?.courses, courseError, dates = timetable?.dates)
+                        val overview = if (isCurrent) AcademicOverview(start, timetable?.courses, courseError,
+                            examSchedule?.exams, examsError, timetable?.dates)
                             else previous.overview
                         previous.copy(profile = profile.getOrNull() ?: previous.profile,
                             profileError = profile.exceptionOrNull()?.takeUnless { verification != null }?.let(::message),
                             graduateVerification = verification?.imageBase64,
-                            graduateTerms = timetable?.terms ?: previous.graduateTerms,
-                            graduateTermId = timetable?.term?.id ?: previous.graduateTermId,
-                            graduateCurrentTermId = timetable?.currentTermId ?: previous.graduateCurrentTermId,
+                            graduateTerms = timetable?.terms ?: examSchedule?.terms ?: previous.graduateTerms,
+                            graduateTermId = selectedTerm ?: previous.graduateTermId,
+                            graduateCurrentTermId = currentTerm ?: previous.graduateCurrentTermId,
                             graduateDates = timetable?.dates ?: previous.graduateDates,
                             start = start ?: previous.start,
                             week = if (timetable != null && current.courses == null) timetable.weekOn(currentDate()) ?: 1 else previous.week,
-                            courses = timetable?.courses, coursesError = courseError, overview = overview)
+                            courses = timetable?.courses, coursesError = courseError,
+                            exams = examSchedule?.exams, examsError = examsError, overview = overview,
+                            gradesError = if (current.graduateVerification != null && profile.isSuccess) null else previous.gradesError)
                     }
                 } else if (undergraduate != null) {
                     val (schedule, exams) = withContext(Dispatchers.IO) {
@@ -145,7 +158,7 @@ internal class AcademicController(private val school: SchoolClient, val type: St
     fun graduateTerm(value: GraduateTerm) {
         if (graduate == null || state.value.busy || value.id == state.value.graduateTermId) return
         mutable.update { it.copy(graduateTermId = value.id, graduateDates = emptyList(), start = null, week = 1,
-            courses = null, coursesError = null) }
+            courses = null, coursesError = null, exams = null, examsError = null) }
         refresh()
     }
 
@@ -162,16 +175,20 @@ internal class AcademicController(private val school: SchoolClient, val type: St
     }
 
     fun grades(more: Boolean = false) {
-        val service = undergraduate ?: return
         val current = state.value
         if (current.busy || more && !current.gradeMore) return
         val page = if (more) current.gradePage + 1 else 1
         mutable.update { it.copy(busy = true, gradesError = null) }
         scope.launch {
             try {
-                val result = withContext(Dispatchers.IO) { service.grades(current.term, page) }
+                val result = withContext(Dispatchers.IO) {
+                    if (graduate != null) AcademicGradePage(graduate.grades(), false)
+                    else requireNotNull(undergraduate).grades(current.term, page)
+                }
                 mutable.update { it.copy(grades = (if (more) it.grades.orEmpty() else emptyList()) + result.items,
                     gradePage = page, gradeMore = result.hasMore) }
+            } catch (verification: GraduateVerificationRequired) {
+                mutable.update { it.copy(grades = null, gradesError = "请完成研究生系统验证", graduateVerification = verification.imageBase64) }
             } catch (error: Exception) { mutable.update { it.copy(gradesError = message(error)) } }
             finally { mutable.update { it.copy(busy = false) } }
         }

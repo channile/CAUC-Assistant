@@ -1,11 +1,22 @@
 package com.cauc.campus
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.cauc.campus.data.HttpResponse
@@ -31,6 +42,42 @@ import java.net.URI
 class VenueScreenTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun wideScheduleLoadsDistantCourtsAsTheHeaderScrolls() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val school = SchoolClient.fromVenueSession(JSONObject().put("portalToken", "test"), ScreenSchool(courtCount = 12))
+        val controller = VenueController(context, school, "screen-test", CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+        compose.setContent { CampusTheme { Box(Modifier.size(300.dp, 480.dp)) { VenueScreen(controller) } } }
+        compose.waitUntil(15_000) { controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
+        compose.onNodeWithText("明天").performClick()
+        compose.waitUntil(15_000) { controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
+        compose.onNodeWithText("12号场").assertDoesNotExist()
+        compose.onNode(hasScrollAction() and hasAnySibling(hasText("时间")))
+            .performSemanticsAction(SemanticsActions.ScrollBy) { it(5000f, 0f) }
+        compose.onNodeWithText("12号场").assertIsDisplayed()
+        compose.onNodeWithText("23:00–24:00").assertIsDisplayed()
+        compose.onNodeWithText("可预约").assertIsDisplayed().performClick()
+        assertEquals("12号场", controller.state.value.selected?.court?.name)
+    }
+
+    @Test fun narrowScreenKeepsTimeCourtAndSelectionVisibleWhileScrolling() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val controller = VenueController(context, SchoolClient.demo(), "demo", CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+        compose.setContent { CampusTheme { Box(Modifier.size(300.dp, 480.dp)) { VenueScreen(controller) } } }
+        compose.waitUntil(15_000) { controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
+        compose.onNodeWithText("明天").performClick()
+        compose.waitUntil(15_000) { controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
+        compose.onNodeWithText("3号场").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("08:00–09:00").assertIsDisplayed()
+        compose.onAllNodesWithText("未开放")[11].performClick()
+        compose.onNodeWithText("11:00–12:00").assertIsDisplayed()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("21:00–22:00"))
+        compose.onNodeWithText("3号场").assertIsDisplayed()
+        compose.onNodeWithText("已选：羽毛球馆（演示） · 3号场", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("定时预约").assertIsDisplayed()
+        compose.onNodeWithText("清除").performClick()
+        assertNull(controller.state.value.selected)
+    }
+
     @Test fun singleSlotCanBeSelectedAndDeselected() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val fake = ScreenSchool()
@@ -41,7 +88,8 @@ class VenueScreenTest {
         compose.onNodeWithText("我的预约").assertDoesNotExist()
         compose.onNodeWithText("教学占用").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("可预约").performScrollTo().performClick()
-        compose.onNodeWithText("已选：第一体育馆 · 1号场", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("已选：第一体育馆 · 1号场", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("立即预约").assertIsDisplayed()
         compose.onNodeWithText("可预约").performScrollTo().performClick()
         compose.onNodeWithText("已选：第一体育馆 · 1号场", substring = true).assertDoesNotExist()
     }
@@ -66,7 +114,7 @@ class VenueScreenTest {
         compose.setContent { CampusTheme { VenueScreen(controller) } }
         compose.waitUntil(15_000) { controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
         val tomorrow = formatBeijing(System.currentTimeMillis() + 86_400_000L, "yyyy-MM-dd")
-        compose.runOnIdle { controller.date(tomorrow) }
+        compose.onNodeWithText("明天").performClick()
         compose.waitUntil(15_000) { controller.state.value.date == tomorrow && !controller.state.value.busy }
         compose.onNodeWithText("可预约").performScrollTo().performClick()
         compose.onNodeWithText("健身房").performScrollTo().performClick()
@@ -74,7 +122,7 @@ class VenueScreenTest {
         assertEquals(tomorrow, controller.state.value.date)
         assertNull(controller.state.value.selected)
         compose.onNodeWithText("可预约 · 余17名").performScrollTo().performClick()
-        compose.onNodeWithText("已选：南院健身房", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("已选：南院健身房", substring = true).assertIsDisplayed()
         compose.onNodeWithText("已约满").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("宁河校区").performScrollTo().performClick()
         compose.waitUntil(15_000) { controller.state.value.campus?.name == "宁河校区" && controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
@@ -92,21 +140,21 @@ class VenueScreenTest {
         compose.setContent { CampusTheme { VenueScreen(controller) } }
         compose.waitUntil(15_000) { controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
         val tomorrow = formatBeijing(System.currentTimeMillis() + 86_400_000L, "yyyy-MM-dd")
-        compose.runOnIdle { controller.date(tomorrow) }
+        compose.onNodeWithText("明天").performClick()
         compose.waitUntil(15_000) { controller.state.value.date == tomorrow && !controller.state.value.busy }
         compose.onNodeWithText("健身房").performScrollTo().performClick()
         compose.waitUntil(15_000) { controller.state.value.sport == VenueSport.GYM && controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
         compose.onAllNodesWithText("未开放 · 余50名")[0].performScrollTo().performClick()
-        compose.onNodeWithText("定时预约").performScrollTo().performClick()
+        compose.onNodeWithText("定时预约").assertIsDisplayed().performClick()
         compose.onNodeWithText("确认定时预约").performClick()
-        compose.onNodeWithText("演示定时预约已设置，不会实际执行").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("演示定时预约已设置，不会实际执行").assertIsDisplayed()
         assertTrue(controller.state.value.taskPending)
         assertTrue(controller.state.value.task.contains("南院健身房"))
         assertNull(controller.state.value.selected)
     }
 }
 
-private class ScreenSchool(var failFirstGroups: Boolean = false) : SchoolTransport {
+private class ScreenSchool(var failFirstGroups: Boolean = false, val courtCount: Int = 2) : SchoolTransport {
     private val date = formatBeijing(System.currentTimeMillis(), "yyyy-MM-dd")
     override fun clear() = Unit
     override fun request(url: String, method: String, headers: Map<String, String>, body: String?): HttpResponse {
@@ -145,7 +193,11 @@ private class ScreenSchool(var failFirstGroups: Boolean = false) : SchoolTranspo
                     .put(JSONObject().put("timeDate", requestedDate).put("placeId", "1").put("placeName", if (gym) "健身房1" else "1号场")
                         .put("pTSLists", JSONArray().put(slot(0, if (gym) 17 else 1))))
                     .put(JSONObject().put("timeDate", requestedDate).put("placeId", "2").put("placeName", if (gym) "健身房2" else "2号场")
-                        .put("pTSLists", JSONArray().put(if (gym) slot(0, 0) else slot(3)))))
+                        .put("pTSLists", JSONArray().put(if (gym) slot(0, 0) else slot(3))))
+                    .apply {
+                        for (i in 3..courtCount) put(JSONObject().put("timeDate", requestedDate).put("placeId", i.toString())
+                            .put("placeName", "${i}号场").put("pTSLists", JSONArray().put(slot(if (i == courtCount) 0 else 3))))
+                    })
             }
             else -> error("Unexpected $action")
         }

@@ -125,7 +125,8 @@ internal class NetworkApi(private val school: SchoolClient, private val sid: Str
             if (!html.contains("getOnlineList") && !html.contains("OnlineLis10Big")) selfReady = false
             throw SchoolException("学校未返回剩余流量，请重试")
         }
-        val description = Regex("userGroupDescription[\"']?\\s*[:=]\\s*['\"]([^'\"]*)['\"]").find(html)?.groupValues?.get(1).orEmpty()
+        val description = Regex("userGroupDescription[\"']?\\s*[:=]\\s*(['\"])(.*?)\\1", RegexOption.DOT_MATCHES_ALL)
+            .find(html)?.groupValues?.get(2).orEmpty().trim()
         return NetworkFlow(left, number("useFlow"), description)
     }
 

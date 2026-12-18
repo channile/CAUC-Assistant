@@ -1,6 +1,5 @@
 package com.cauc.campus
 
-import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -67,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -78,7 +78,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -99,7 +98,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import com.cauc.campus.data.MeterMode
 import com.cauc.campus.data.HomeEntry
@@ -113,6 +111,7 @@ import com.cauc.campus.ui.theme.CampusTheme
 import com.cauc.campus.ui.theme.ThemeMode
 import com.cauc.campus.ui.theme.ThemePalette
 import com.cauc.campus.ui.theme.paletteColorScheme
+import java.math.BigDecimal
 import java.util.Calendar
 import kotlinx.coroutines.delay
 
@@ -120,20 +119,70 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val viewModel = ViewModelProvider(this)[CampusViewModel::class.java]
+        val noticePreferences = getSharedPreferences("usage_notice", MODE_PRIVATE)
         setContent {
-            val state by viewModel.state.collectAsState()
-            CampusTheme(palette = state.themePalette, mode = state.themeMode) {
-                val lightSystemBars = MaterialTheme.colorScheme.background.luminance() > 0.5f
-                SideEffect {
-                    WindowCompat.getInsetsController(window, window.decorView).apply {
-                        isAppearanceLightStatusBars = lightSystemBars
-                        isAppearanceLightNavigationBars = lightSystemBars
-                    }
+            var accepted by remember { mutableStateOf(noticePreferences.getBoolean("accepted", false)) }
+            if (!accepted) {
+                CampusTheme {
+                    UsageNoticeScreen(
+                        onAccept = {
+                            noticePreferences.edit().putBoolean("accepted", true).apply()
+                            accepted = true
+                        },
+                        onDecline = { finish() },
+                    )
                 }
-                CampusApp(viewModel)
+            } else {
+                val viewModel = remember { ViewModelProvider(this)[CampusViewModel::class.java] }
+                val state by viewModel.state.collectAsState()
+                CampusTheme(palette = state.themePalette, mode = state.themeMode) {
+                    val lightSystemBars = MaterialTheme.colorScheme.background.luminance() > 0.5f
+                    SideEffect {
+                        WindowCompat.getInsetsController(window, window.decorView).apply {
+                            isAppearanceLightStatusBars = lightSystemBars
+                            isAppearanceLightNavigationBars = lightSystemBars
+                        }
+                    }
+                    CampusApp(viewModel)
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun UsageNoticeScreen(onAccept: () -> Unit, onDecline: () -> Unit) {
+    BackHandler(onBack = onDecline)
+    val uriHandler = LocalUriHandler.current
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.safeDrawingPadding().padding(horizontal = 24.dp, vertical = 16.dp)) {
+            Text("航大通第三方工具使用须知", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text("欢迎使用本工具。本工具是基于校园服务接口开发的第三方开源软件，旨在为师生提供更加便捷的校园服务体验。\n\n在使用本工具前，请您仔细阅读并充分理解以下内容。点击“同意”即表示您已阅读、理解并接受本须知的全部条款。")
+                NoticeSection("一、工具性质与责任说明", "本工具为个人开发的非官方开源项目，与学校及航大通官方无关。\n\n本工具通过校园服务接口获取必要信息，不隶属于学校官方服务体系。\n\n因使用本工具产生的任何直接或间接损失，开发者在法律允许范围内不承担责任。\n\n学校或相关接口发生变更、限制或停止服务时，本工具可能无法正常使用，开发者将尽力维护但不保证服务持续可用。")
+                NoticeSection("二、账号与个人信息保护", "本工具仅处理实现功能所必需的信息，包括学号、姓名等基础身份数据。\n\n您的账号密码用于向学校相关服务发起认证请求。勾选“记住密码”后，密码由 Android Keystore 保护并加密保存在设备上；未勾选时不会保存密码。预约电话按账号加密保存在设备上。\n\n本工具不会向任何第三方出售、出租或共享您的个人信息。\n\n请您妥善保管个人账号信息，因账号泄露导致的风险由您自行承担。")
+                NoticeSection("三、使用规范", "您应遵守学校相关规定及航大通使用协议，不得利用本工具从事违规活动。\n\n禁止利用本工具进行恶意请求、接口刷取或干扰学校系统正常运行。\n\n请合理使用本工具，避免对相关服务器造成不必要的访问压力。\n\n若发现本工具存在安全漏洞或异常行为，请及时反馈给开发者。")
+                NoticeSection("四、知识产权与开源声明", "本工具依据 GNU 通用公共许可证第 3 版（GPLv3）发布，源代码可供学习、使用、修改和分发。\n\n您对本工具的复制、修改、分发及其他使用行为，应遵守 GPLv3 许可证的规定。GPLv3 许可证全文可访问 GNU 官方网站，也可查阅本工具源代码仓库中的 LICENSE 文件。\n\n若您修改、分发本工具或基于本工具开发衍生作品，应遵守 GPLv3 的相关要求，包括保留原有版权声明、许可证信息，并按照规定提供相应源代码。\n\n本工具按“现状”提供，在法律允许的范围内，开发者不对本工具的适销性、特定用途适用性及非侵权性作出明示或默示担保，也不对因使用本工具产生的损失承担责任。\n\n使用本工具不代表获得对航大通相关数据、接口或服务的任何权利。使用相关数据、接口或服务应遵守学校规定及相关法律法规。")
+                TextButton(onClick = { uriHandler.openUri("https://www.gnu.org/licenses/gpl-3.0.html") }) {
+                    Text("查看 GPLv3 许可证全文")
+                }
+                NoticeSection("五、服务变更与终止", "开发者有权根据接口变化、技术调整或实际需要修改、暂停或终止本工具服务。\n\n本须知可能不定期更新，继续使用即视为接受更新后的条款。\n\n若您不同意本须知的任何内容，请立即停止使用本工具。")
+                Text("我已阅读并理解上述内容，同意遵守本须知及 GPLv3 开源协议。")
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = onDecline, modifier = Modifier.weight(1f)) { Text("不同意并退出") }
+                Button(onClick = onAccept, modifier = Modifier.weight(1f)) { Text("同意") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoticeSection(title: String, content: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(content, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -201,11 +250,16 @@ private fun LoginScreen(state: CampusState, viewModel: CampusViewModel) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainScreen(state: CampusState, viewModel: CampusViewModel) {
-    val venueState = viewModel.venueController?.state?.collectAsState()?.value
+    val venueState = viewModel.venueController?.state?.collectAsState()
+    val venueBusy by remember(venueState) { derivedStateOf { venueState?.value?.busy == true } }
     val networkState = viewModel.networkController?.state?.collectAsState()?.value
     val academicState = viewModel.academicController?.state?.collectAsState()?.value
-    val navigationState = if (venueState?.busy == true || state.networkPage && networkState?.busy == true) state.copy(busy = true) else state
-    BackHandler(enabled = state.electricityPage || state.cardPage || state.venuePage || state.venueOrdersPage || state.networkPage || state.homeSettingsPage || state.academicPage != null) { viewModel.back() }
+    val shuttleState = viewModel.shuttleController?.state?.collectAsState()?.value
+    val navigationState = if (venueBusy || state.networkPage && networkState?.busy == true ||
+        shuttleState?.submitting == true) state.copy(busy = true) else state
+    val nested = state.electricityPage || state.cardPage || state.venuePage || state.venueOrdersPage || state.networkPage ||
+        state.homeSettingsPage || state.academicPage != null || state.campusServicePage != null
+    BackHandler(enabled = nested) { viewModel.back() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
         Row(Modifier.fillMaxSize()) {
@@ -213,7 +267,6 @@ private fun MainScreen(state: CampusState, viewModel: CampusViewModel) {
             Scaffold(
                 modifier = Modifier.weight(1f),
                 topBar = {
-                    val nested = state.electricityPage || state.cardPage || state.venuePage || state.venueOrdersPage || state.networkPage || state.homeSettingsPage || state.academicPage != null
                     if (nested || state.demo) TopAppBar(
                         title = { Text(if (!nested) stringResource(R.string.demo_label) else stringResource(when {
                             state.choosingRoom -> R.string.select_room
@@ -221,6 +274,8 @@ private fun MainScreen(state: CampusState, viewModel: CampusViewModel) {
                             state.venueOrdersPage -> R.string.venue_orders
                             state.venuePage -> R.string.venue_title
                             state.networkPage -> R.string.network_title
+                            state.campusServicePage == CampusServicePage.SHUTTLE -> R.string.shuttle_title
+                            state.campusServicePage == CampusServicePage.LOST_AND_FOUND -> R.string.lost_title
                             state.homeSettingsPage -> R.string.home_customize
                             state.academicPage != null -> academicTitle(state.academicPage)
                             else -> R.string.electricity
@@ -240,10 +295,13 @@ private fun MainScreen(state: CampusState, viewModel: CampusViewModel) {
                         state.venueOrdersPage -> viewModel.venueController?.let { VenueScreen(it) }
                         state.venuePage -> viewModel.venueController?.let { VenueScreen(it) }
                         state.networkPage -> viewModel.networkController?.let { NetworkScreen(it) }
+                        state.campusServicePage == CampusServicePage.SHUTTLE -> viewModel.shuttleController?.let { ShuttleScreen(it) }
+                        state.campusServicePage == CampusServicePage.LOST_AND_FOUND -> viewModel.lostAndFoundController?.let { LostAndFoundScreen(it) }
                         state.homeSettingsPage -> HomeSettingsScreen(state, viewModel)
                         state.academicPage != null -> viewModel.academicController?.let { AcademicScreen(it, state.academicPage) }
                         state.tab == MainTab.HOME -> HomeScreen(state, viewModel::openElectricity, viewModel::openCard, viewModel::togglePrivacy,
-                            viewModel::openNetwork, viewModel::openVenue, viewModel::openHomeSettings, networkState?.flow, academicState, viewModel::openAcademic)
+                            viewModel::openNetwork, viewModel::openVenue, viewModel::openHomeSettings, networkState?.flow, academicState, viewModel::openAcademic,
+                            networkBalance = networkState?.balance)
                         state.tab == MainTab.SERVICES -> ServicesScreen(state, viewModel)
                         else -> AccountScreen(if (networkState?.busy == true) state.copy(busy = true) else state, viewModel, academicState)
                     }
@@ -274,7 +332,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.RailItems(state: Camp
 }
 
 @Composable
-private fun Page(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+internal fun Page(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
 }
@@ -310,7 +368,8 @@ private fun currentGreeting(): Int {
 @Composable
 internal fun HomeScreen(state: CampusState, openElectricity: () -> Unit, openCard: () -> Unit, togglePrivacy: () -> Unit,
     openNetwork: () -> Unit = {}, openVenue: () -> Unit = {}, openSettings: () -> Unit = {}, networkFlow: NetworkFlow? = null,
-    academic: AcademicState? = null, openAcademic: (AcademicPage) -> Unit = {}) = Page {
+    academic: AcademicState? = null, openAcademic: (AcademicPage) -> Unit = {},
+    networkBalance: BigDecimal? = null) = Page {
     Spacer(Modifier.size(8.dp))
     Text(stringResource(currentGreeting()), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
     Text(studentDisplayName(state, academic) ?: stringResource(R.string.student_name_fallback), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -358,20 +417,23 @@ internal fun HomeScreen(state: CampusState, openElectricity: () -> Unit, openCar
     }
     HomeItem.NETWORK -> Card(onClick = openNetwork, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val showBalance = networkFlow?.let { it.leftMb <= 0 } ?: (networkBalance != null)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(R.drawable.ic_services), null, tint = MaterialTheme.colorScheme.primary)
-                Text(stringResource(R.string.network_flow_left), modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(if (showBalance) R.string.network_balance else R.string.network_flow_left),
+                    modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleMedium)
             }
-            Text(networkFlow?.leftMb?.let(::flowText) ?: "—", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            val reading = if (showBalance) networkBalance?.let(::networkBalanceText) else networkFlow?.leftMb?.let(::flowText)
+            Text(reading ?: "—", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         }
     }
     HomeItem.COURSES -> HomeTodayCourses(academic) { openAcademic(AcademicPage.COURSES) }
-    HomeItem.EXAMS -> if (state.studentType == StudentType.UNDERGRADUATE) HomeUpcomingExams(academic) { openAcademic(AcademicPage.EXAMS) }
+    HomeItem.EXAMS -> HomeUpcomingExams(academic) { openAcademic(AcademicPage.EXAMS) }
     HomeItem.GRADES -> Unit
     HomeItem.QUICK -> Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.home_shortcuts), style = MaterialTheme.typography.titleMedium)
-            val shown = state.homeLayout.shortcuts.filter { it.visible && (state.studentType == StudentType.UNDERGRADUATE || it.item !in setOf(HomeItem.EXAMS, HomeItem.GRADES)) }
+            val shown = state.homeLayout.shortcuts.filter { it.visible }
             if (shown.isEmpty()) Text(stringResource(R.string.home_empty_shortcuts))
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -431,8 +493,7 @@ private fun homeIcon(item: HomeItem): Int = when (item) {
 @Composable
 private fun HomeSettingsScreen(state: CampusState, viewModel: CampusViewModel) = Page {
     Text(stringResource(R.string.home_settings_description), color = MaterialTheme.colorScheme.onSurfaceVariant)
-    listOf(false to state.homeLayout.cards, true to state.homeLayout.shortcuts).forEach { (shortcuts, allEntries) ->
-        val entries = allEntries.filter { state.studentType == StudentType.UNDERGRADUATE || it.item !in setOf(HomeItem.EXAMS, HomeItem.GRADES) }
+    listOf(false to state.homeLayout.cards, true to state.homeLayout.shortcuts).forEach { (shortcuts, entries) ->
         Text(stringResource(if (shortcuts) R.string.home_shortcuts else R.string.home_cards), style = MaterialTheme.typography.titleMedium)
         entries.forEachIndexed { index, entry ->
             val label = stringResource(homeLabel(entry.item))
@@ -457,65 +518,47 @@ private fun HomeSettingsScreen(state: CampusState, viewModel: CampusViewModel) =
 private fun ServicesScreen(state: CampusState, viewModel: CampusViewModel) = Page {
     Spacer(Modifier.size(8.dp))
     Text(stringResource(R.string.services), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-    Text(stringResource(R.string.school_service), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Card(onClick = viewModel::openCard, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.ic_card), null, tint = MaterialTheme.colorScheme.primary)
-            Column(Modifier.padding(start = 16.dp)) {
-                Text(stringResource(R.string.campus_card), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.campus_card_intro), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
-    Card(onClick = viewModel::openElectricity, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.ic_bolt), null, tint = MaterialTheme.colorScheme.primary)
-            Column(Modifier.padding(start = 16.dp)) {
-                Text(stringResource(R.string.electricity), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.electricity_intro), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
-    Card(onClick = viewModel::openVenue, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.ic_services), null, tint = MaterialTheme.colorScheme.primary)
-            Column(Modifier.padding(start = 16.dp)) {
-                Text(stringResource(R.string.venue_title), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.venue_intro), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
-    Card(onClick = viewModel::openNetwork, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.ic_services), null, tint = MaterialTheme.colorScheme.primary)
-            Column(Modifier.padding(start = 16.dp)) {
-                Text(stringResource(R.string.network_title), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.network_intro), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
     Text(stringResource(R.string.academic_title), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     val academicPages = if (state.studentType == StudentType.UNDERGRADUATE)
         listOf(AcademicPage.COURSES to R.string.academic_course_intro, AcademicPage.EXAMS to R.string.academic_exam_intro,
             AcademicPage.GRADES to R.string.academic_grade_intro, AcademicPage.CLASSROOMS to R.string.academic_classroom_intro)
-    else listOf(AcademicPage.COURSES to R.string.academic_course_intro)
+    else listOf(AcademicPage.COURSES to R.string.academic_course_intro, AcademicPage.EXAMS to R.string.academic_exam_intro,
+        AcademicPage.GRADES to R.string.academic_graduate_grade_intro)
     academicPages.forEach { (page, description) ->
-            Card(onClick = { viewModel.openAcademic(page) }, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(stringResource(academicTitle(page)), style = MaterialTheme.typography.titleMedium)
-                    Text(stringResource(description), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+        val icon = when (page) {
+            AcademicPage.COURSES -> R.drawable.ic_book
+            AcademicPage.EXAMS -> R.drawable.ic_event
+            AcademicPage.GRADES -> R.drawable.ic_grades
+            AcademicPage.CLASSROOMS -> R.drawable.ic_home
+        }
+        ServiceCard(icon, academicTitle(page), description) { viewModel.openAcademic(page) }
     }
     if (state.studentType == StudentType.UNDERGRADUATE) {
         val browser = LocalUriHandler.current
-        listOf(R.string.academic_calendar to "https://www.cauc.edu.cn/jwc/xl.htm",
-            R.string.academic_evaluation to "https://www.cauc.edu.cn/jxpj/xtgl/login_loginpage.html").forEach { (label, url) ->
-            Card(onClick = { browser.openUri(url) }, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(stringResource(label), style = MaterialTheme.typography.titleMedium)
-                    Text(stringResource(R.string.academic_external), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+        ServiceCard(R.drawable.ic_event, R.string.academic_calendar, R.string.academic_external) {
+            browser.openUri("https://www.cauc.edu.cn/jwc/xl.htm")
+        }
+        ServiceCard(R.drawable.ic_check, R.string.academic_evaluation, R.string.academic_external) {
+            browser.openUri("https://www.cauc.edu.cn/jxpj/xtgl/login_loginpage.html")
+        }
+    }
+    Text(stringResource(R.string.school_service), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    ServiceCard(R.drawable.ic_card, R.string.campus_card, R.string.campus_card_intro, viewModel::openCard)
+    ServiceCard(R.drawable.ic_bolt, R.string.electricity, R.string.electricity_intro, viewModel::openElectricity)
+    ServiceCard(R.drawable.ic_services, R.string.venue_title, R.string.venue_intro, viewModel::openVenue)
+    ServiceCard(R.drawable.ic_wifi, R.string.network_title, R.string.network_intro, viewModel::openNetwork)
+    ServiceCard(R.drawable.ic_event, R.string.shuttle_title, R.string.shuttle_intro, viewModel::openShuttle)
+    ServiceCard(R.drawable.ic_card, R.string.lost_title, R.string.lost_intro, viewModel::openLostAndFound)
+}
+
+@Composable
+private fun ServiceCard(icon: Int, title: Int, description: Int, onClick: () -> Unit) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(icon), null, tint = MaterialTheme.colorScheme.primary)
+            Column(Modifier.padding(start = 16.dp)) {
+                Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(description), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -728,7 +771,6 @@ private fun AppearanceSheet(palette: ThemePalette, mode: ThemeMode, onPalette: (
 
 @Composable
 private fun ElectricityScreen(state: CampusState, viewModel: CampusViewModel) {
-    val context = LocalContext.current
     Page {
         val room = state.room
         if (room == null) {
@@ -751,13 +793,6 @@ private fun ElectricityScreen(state: CampusState, viewModel: CampusViewModel) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = viewModel::refresh, enabled = !state.busy) { Text(stringResource(R.string.refresh)) }
                 OutlinedButton(onClick = viewModel::chooseRoom, enabled = !state.busy) { Text(stringResource(R.string.change_room)) }
-            }
-            if (!state.demo) {
-                HorizontalDivider()
-                Text(stringResource(R.string.recharge_description), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, "https://ecampus.xzxpay.com.cn/".toUri()))
-                }) { Text(stringResource(R.string.recharge)) }
             }
         }
     }

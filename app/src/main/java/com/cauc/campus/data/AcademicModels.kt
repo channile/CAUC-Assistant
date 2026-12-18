@@ -56,7 +56,9 @@ internal data class GraduateSchedule(
 ) {
     fun weekOn(date: String): Int? = dates.indexOfFirst { date in it }.takeIf { it >= 0 }?.plus(1)
 }
-internal data class AcademicExam(val name: String, val date: String, val time: String, val room: String, val seat: String, val label: String) {
+internal data class GraduateExams(val term: GraduateTerm, val terms: List<GraduateTerm>, val currentTermId: String, val exams: List<AcademicExam>)
+internal data class AcademicExam(val name: String, val date: String, val time: String, val room: String, val seat: String, val label: String,
+    val courseCode: String = "", val zone: String = "") {
     fun isUpcoming(now: Long = System.currentTimeMillis()): Boolean {
         if (date.isBlank()) return false
         val end = time.substringAfterLast('–', "")
@@ -64,7 +66,9 @@ internal data class AcademicExam(val name: String, val date: String, val time: S
         return if (deadline >= 0) deadline >= now else date >= currentDate(now)
     }
 }
-internal data class AcademicGrade(val name: String, val score: String, val credit: String, val gradePoint: String, val courseType: String)
+internal data class AcademicGrade(val name: String, val score: String, val credit: String, val gradePoint: String, val courseType: String,
+    val courseCode: String = "", val term: String = "", val hours: String = "", val examSource: String = "",
+    val examStatus: String = "", val note: String = "")
 internal data class AcademicGradePage(val items: List<AcademicGrade>, val hasMore: Boolean)
 internal enum class ClassroomCampus { DONGLI, NINGHE }
 internal data class ClassroomQuery(val campus: ClassroomCampus, val week: Int, val weekday: Int, val firstPeriod: Int, val lastPeriod: Int)
@@ -75,6 +79,8 @@ internal interface AcademicApi {
 }
 internal interface GraduateAcademicApi : AcademicApi {
     fun schedule(termId: String? = null): GraduateSchedule
+    fun exams(termId: String? = null): GraduateExams
+    fun grades(): List<AcademicGrade>
 }
 internal interface UndergraduateAcademicApi : AcademicApi {
     fun schedule(term: AcademicTerm): AcademicSchedule

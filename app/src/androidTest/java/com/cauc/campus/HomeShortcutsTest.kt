@@ -18,6 +18,7 @@ import com.cauc.campus.data.HomeEntry
 import com.cauc.campus.data.HomeItem
 import com.cauc.campus.data.HomeLayout
 import com.cauc.campus.data.AcademicCourse
+import com.cauc.campus.data.AcademicExam
 import com.cauc.campus.data.StudentType
 import com.cauc.campus.data.currentDate
 import com.cauc.campus.data.weekday
@@ -56,20 +57,25 @@ class HomeShortcutsTest {
         compose.runOnIdle { assertTrue(opened) }
     }
 
-    @Test fun graduateHomeShowsTodayAndOpensTheSchedule() {
+    @Test fun graduateHomeShowsTodayAndUpcomingExams() {
         var opened: AcademicPage? = null
         val state = CampusState(initialized = true, signedIn = true, studentType = StudentType.POSTGRADUATE,
-            homeLayout = HomeLayout(cards = listOf(HomeEntry(HomeItem.COURSES), HomeEntry(HomeItem.QUICK)),
+            homeLayout = HomeLayout(cards = listOf(HomeEntry(HomeItem.COURSES), HomeEntry(HomeItem.EXAMS), HomeEntry(HomeItem.QUICK)),
                 shortcuts = listOf(HomeEntry(HomeItem.COURSES), HomeEntry(HomeItem.EXAMS), HomeEntry(HomeItem.GRADES))))
         val course = AcademicCourse("测试课程", "教师甲", "教室甲", weekday(), 1, 2, listOf(1), "1周")
-        val academic = AcademicState(overview = AcademicOverview(start = currentDate(), courses = listOf(course), dates = listOf(listOf(currentDate()))))
+        val exam = AcademicExam("测试考试", "2099-01-01", "09:00–11:00", "教室甲", "", "")
+        val academic = AcademicState(overview = AcademicOverview(start = currentDate(), courses = listOf(course),
+            exams = listOf(exam), dates = listOf(listOf(currentDate()))))
         compose.setContent {
             CampusTheme { HomeScreen(state, openElectricity = {}, openCard = {}, togglePrivacy = {},
                 academic = academic, openAcademic = { opened = it }) }
         }
         compose.onNodeWithText("测试课程", substring = true).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("shortcut_EXAMS").assertDoesNotExist()
-        compose.onNodeWithTag("shortcut_GRADES").assertDoesNotExist()
+        compose.onNodeWithText("测试考试", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("shortcut_EXAMS").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(AcademicPage.EXAMS, opened) }
+        compose.onNodeWithTag("shortcut_GRADES").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(AcademicPage.GRADES, opened) }
         compose.onNodeWithTag("shortcut_COURSES").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(AcademicPage.COURSES, opened) }
     }

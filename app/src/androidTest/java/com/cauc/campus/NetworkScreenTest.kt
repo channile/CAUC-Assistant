@@ -24,6 +24,7 @@ class NetworkScreenTest {
         controller.refresh()
         compose.setContent { CampusTheme { NetworkScreen(controller) } }
         compose.waitUntil(10_000) { !controller.state.value.busy && controller.state.value.devices != null }
+        compose.onNodeWithText("校园网余额  20.00 元").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("演示手机").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("下线").performScrollTo().performClick()
         compose.onNodeWithText("确认下线此设备？").assertIsDisplayed()

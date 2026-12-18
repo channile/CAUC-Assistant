@@ -8,6 +8,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.math.BigDecimal
 import java.net.CookieManager
 import java.net.CookiePolicy
 import java.net.URI
@@ -54,6 +55,22 @@ class SchoolClientTest {
         val server = FakeSchool(missingBalance = true)
         val client = SchoolClient(server).apply { login("student", "password") }
         assertNull(client.campusCard().balanceFen)
+    }
+
+    @Test
+    fun `network balance queries the internet account through the onecard session`() {
+        val server = FakeSchool()
+        val client = SchoolClient(server).apply { login("student", "password") }
+        assertEquals(BigDecimal("-4.25"), client.networkBalance())
+        val params = requireNotNull(server.networkParams)
+        assertEquals("0030000000000301", params.getString("aid"))
+        assertEquals("card-account", params.getString("account"))
+        assertEquals("student", params.getString("payacc"))
+        server.networkStatus = "账户余额为 0.00 元"
+        assertEquals(BigDecimal("0.00"), client.networkBalance())
+        server.networkStatus = "暂时无数据"
+        assertThrows(SchoolException::class.java) { client.networkBalance() }
+        assertEquals(1, server.redirectCount)
     }
 
     @Test
@@ -185,6 +202,8 @@ class SchoolClientTest {
         var statsTo = ""
         var lossRequests = 0
         var lossAccount = ""
+        var networkParams: JSONObject? = null
+        var networkStatus = "账户余额为 -4.25 元"
         val rooms = mutableListOf<JSONObject>()
 
         override fun clear() = Unit
@@ -245,6 +264,11 @@ class SchoolClientTest {
                     val params = payload.getJSONObject(query)
                     val data = when (query) {
                         "query_card" -> JSONObject("""{"retcode":"0","card":[{"account":"card-account"}]}""")
+                        "query_net_info" -> {
+                            assertEquals("synjones.onecard.query.net.info", fields(body).getValue("funname"))
+                            networkParams = params
+                            JSONObject().put("retcode", "0").put("errmsg", networkStatus)
+                        }
                         "query_elec_area" -> JSONObject("""{"retcode":"0","areatab":[{"area":"A1","areaname":"南区"}]}""")
                         "query_elec_building" -> JSONObject("""{"retcode":"0","buildingtab":[{"buildingid":"B1","building":"1号楼"}]}""")
                         "query_elec_floor" -> JSONObject("""{"retcode":"0","floortab":[{"floorid":"F2","floor":"2层"}]}""")

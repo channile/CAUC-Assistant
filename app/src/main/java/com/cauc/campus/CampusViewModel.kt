@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.cauc.campus.data.AccountStore
 import com.cauc.campus.data.CampusCard
+import com.cauc.campus.data.CampusServicesApi
 import com.cauc.campus.data.DemoData
 import com.cauc.campus.data.HomeEntry
 import com.cauc.campus.data.HomeItem
@@ -31,6 +32,7 @@ import org.json.JSONObject
 
 enum class MainTab { HOME, SERVICES, ACCOUNT }
 enum class AcademicPage { COURSES, EXAMS, GRADES, CLASSROOMS }
+enum class CampusServicePage { SHUTTLE, LOST_AND_FOUND }
 
 data class CampusState(
     val initialized: Boolean = false,
@@ -50,6 +52,7 @@ data class CampusState(
     val networkPage: Boolean = false,
     val homeSettingsPage: Boolean = false,
     val academicPage: AcademicPage? = null,
+    val campusServicePage: CampusServicePage? = null,
     val homeLayout: HomeLayout = HomeLayout.default(),
     val choosingRoom: Boolean = false,
     val privateBalance: Boolean = true,
@@ -85,6 +88,10 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     internal var networkController: NetworkController? = null
         private set
     internal var academicController: AcademicController? = null
+        private set
+    internal var shuttleController: ShuttleController? = null
+        private set
+    internal var lostAndFoundController: LostAndFoundController? = null
         private set
     private var identities: Map<String, StudentType> = emptyMap()
     private val mutableState = MutableStateFlow(CampusState())
@@ -144,7 +151,8 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun signOut() {
-        if (state.value.busy || venueController?.state?.value?.busy == true || networkController?.state?.value?.busy == true) return
+        if (state.value.busy || venueController?.state?.value?.busy == true || networkController?.state?.value?.busy == true ||
+            shuttleController?.state?.value?.submitting == true) return
         if (state.value.demo) { exitDemo(); return }
         VenueTasks.cancel(getApplication(), state.value.studentId)
         store.clearPassword()
@@ -152,6 +160,8 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         venueController = null
         networkController = null
         academicController = null
+        shuttleController = null
+        lostAndFoundController = null
         mutableState.update { CampusState(initialized = true, studentId = it.studentId, studentType = it.studentType,
             homeLayout = it.homeLayout, themePalette = it.themePalette, themeMode = it.themeMode) }
     }
@@ -161,6 +171,8 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         val school = SchoolClient.demo()
         client = school
         venueController = null
+        shuttleController = null
+        lostAndFoundController = null
         networkController = NetworkController(school, viewModelScope)
         academicController = AcademicController(school, state.value.studentType, "演示账号", store, viewModelScope)
         val room = DemoData.room()
@@ -175,6 +187,8 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         venueController = null
         networkController = null
         academicController = null
+        shuttleController = null
+        lostAndFoundController = null
         viewModelScope.launch {
             val saved = store.login()
             mutableState.update { CampusState(initialized = true, studentId = saved.studentId,
@@ -185,29 +199,43 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun tab(tab: MainTab) {
-        if (state.value.busy || venueController?.state?.value?.busy == true || (state.value.networkPage && networkController?.state?.value?.busy == true)) return
+        if (state.value.busy || venueController?.state?.value?.busy == true || (state.value.networkPage && networkController?.state?.value?.busy == true) ||
+            shuttleController?.state?.value?.submitting == true) return
         if (state.value.venueOrdersPage) venueController?.closeOrders()
         mutableState.update { it.copy(tab = tab, electricityPage = false, cardPage = false, venuePage = false, venueOrdersPage = false, networkPage = false, homeSettingsPage = false, academicPage = null,
-            choosingRoom = false, message = null, cardActionMessage = null) }
+            campusServicePage = null, choosingRoom = false, message = null, cardActionMessage = null) }
     }
     fun openNetwork() {
         if (state.value.busy) return
         mutableState.update { it.copy(networkPage = true, homeSettingsPage = false, academicPage = null, electricityPage = false, cardPage = false, venuePage = false, choosingRoom = false, message = null) }
         if (networkController?.state?.value?.status == null) networkController?.refresh()
     }
+    fun openShuttle() {
+        if (state.value.busy) return
+        val school = client ?: return
+        if (shuttleController == null) shuttleController = ShuttleController(CampusServicesApi(school), viewModelScope)
+        mutableState.update { it.copy(campusServicePage = CampusServicePage.SHUTTLE) }
+        shuttleController?.refresh()
+    }
+
+    fun openLostAndFound() {
+        if (state.value.busy) return
+        val school = client ?: return
+        if (lostAndFoundController == null) lostAndFoundController = LostAndFoundController(CampusServicesApi(school), viewModelScope)
+        mutableState.update { it.copy(campusServicePage = CampusServicePage.LOST_AND_FOUND) }
+        lostAndFoundController?.refresh()
+    }
     fun openHomeSettings() = mutableState.update { it.copy(homeSettingsPage = true, networkPage = false, academicPage = null, electricityPage = false, cardPage = false, venuePage = false, choosingRoom = false) }
     fun openAcademic(page: AcademicPage) {
-        if (state.value.busy || state.value.studentType == StudentType.POSTGRADUATE && page != AcademicPage.COURSES) return
+        if (state.value.busy || state.value.studentType == StudentType.POSTGRADUATE && page == AcademicPage.CLASSROOMS) return
         mutableState.update { it.copy(academicPage = page, homeSettingsPage = false, networkPage = false,
             electricityPage = false, cardPage = false, venuePage = false, choosingRoom = false, message = null) }
     }
     fun homeToggle(shortcut: Boolean, item: HomeItem) = editHome(shortcut) { list -> list.map { if (it.item == item) it.copy(visible = !it.visible) else it } }
     fun homeMove(shortcut: Boolean, item: HomeItem, direction: Int) = editHome(shortcut) { list ->
         val old = list.indexOfFirst { it.item == item }
-        val visibleIndices = list.indices.filter { state.value.studentType == StudentType.UNDERGRADUATE || list[it].item !in setOf(HomeItem.COURSES, HomeItem.EXAMS, HomeItem.GRADES) }
-        val position = visibleIndices.indexOf(old)
-        val next = visibleIndices.getOrNull(position + direction)
-        if (position < 0 || next == null) list else list.toMutableList().apply { val value = this[old]; this[old] = this[next]; this[next] = value }
+        val next = old + direction
+        if (old < 0 || next !in list.indices) list else list.toMutableList().apply { val value = this[old]; this[old] = this[next]; this[next] = value }
     }
     fun homeReset() { val layout = HomeLayout.default(); mutableState.update { it.copy(homeLayout = layout) }; viewModelScope.launch { store.saveHomeLayout(layout) } }
     private fun editHome(shortcut: Boolean, update: (List<HomeEntry>) -> List<HomeEntry>) {
@@ -221,7 +249,6 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         val school = client ?: return
         if (venueController == null) venueController = VenueController(getApplication(), school, state.value.studentId, viewModelScope)
         else if (venueController?.state?.value?.campuses?.isEmpty() == true) venueController?.loadCampuses()
-        venueController?.refreshTask()
         mutableState.update { it.copy(venuePage = true, venueOrdersPage = false, electricityPage = false, cardPage = false, networkPage = false, homeSettingsPage = false, academicPage = null, choosingRoom = false, message = null) }
     }
     fun openVenueOrders() {
@@ -248,12 +275,14 @@ class CampusViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { store.saveThemeMode(value) }
     }
     fun back() {
-        if (state.value.busy || venueController?.state?.value?.busy == true || (state.value.networkPage && networkController?.state?.value?.busy == true)) return
+        if (state.value.busy || venueController?.state?.value?.busy == true || (state.value.networkPage && networkController?.state?.value?.busy == true) ||
+            shuttleController?.state?.value?.submitting == true) return
         if (state.value.venueOrdersPage && venueController?.state?.value?.detail != null) { venueController?.closeDetail(); return }
         if (state.value.venueOrdersPage) venueController?.closeOrders()
         mutableState.update {
             if (it.choosingRoom) it.copy(choosingRoom = false, message = null)
-            else it.copy(electricityPage = false, cardPage = false, venuePage = false, venueOrdersPage = false, networkPage = false, homeSettingsPage = false, academicPage = null, message = null, cardActionMessage = null)
+            else it.copy(electricityPage = false, cardPage = false, venuePage = false, venueOrdersPage = false, networkPage = false, homeSettingsPage = false,
+                academicPage = null, campusServicePage = null, message = null, cardActionMessage = null)
         }
     }
 

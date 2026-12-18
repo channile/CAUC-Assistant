@@ -11,6 +11,19 @@ import java.io.IOException
 import java.net.URI
 
 class VenueApiTest {
+    @Test fun `court columns stay aligned when schedules have different times`() {
+        val fake = VenueSchool()
+        val api = VenueApi(SchoolClient(fake), "portal")
+        val place = api.availability(api.campuses().single(), VenueSport.BADMINTON, fake.date).single()
+        val first = place.courts.first()
+        val second = place.courts.last()
+        val earlier = second.slots.single().copy(start = "14:00", end = "15:00")
+        val rows = place.copy(courts = listOf(first, second.copy(slots = listOf(earlier)))).rows
+        assertEquals(listOf("14:00", "15:00"), rows.map { it.start })
+        assertEquals(listOf(null, earlier), rows.first().slots)
+        assertEquals(listOf(first.slots.single(), null), rows.last().slots)
+    }
+
     @Test fun `availability preserves occupied courts and normalizes a one hour free slot`() {
         val fake = VenueSchool()
         val api = VenueApi(SchoolClient(fake), "portal")

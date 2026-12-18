@@ -48,8 +48,6 @@
     <string name="refresh">刷新</string>
     <string name="retry">重试</string>
     <string name="back">返回</string>
-    <string name="recharge">前往学校充值</string>
-    <string name="recharge_description">充值将在浏览器中打开学校服务</string>
     <string name="switch_account">切换账号</string>
     <string name="campus">校区</string>
     <string name="dongli">东丽校区</string>

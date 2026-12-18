@@ -4,6 +4,22 @@ import java.util.Calendar
 
 internal class DemoGraduateApi : GraduateAcademicApi {
     override fun profile() = StudentProfile("演示账号", "演示用户", "航空学院", "", "", "学生-在校", "演示导师")
+    override fun grades(): List<AcademicGrade> {
+        val current = currentTerm()
+        return listOf(
+            AcademicGrade("航空工程研究方法", "92", "2.0", "", "学科基础课", "S001", current.label, "32", "普通", "正常"),
+            AcademicGrade("学术英语", "优秀", "2.0", "", "公共必修课", "S002", current.previous().label, "32", "普通", "正常"),
+        )
+    }
+    override fun exams(termId: String?): GraduateExams {
+        val current = currentTerm()
+        val terms = listOf(GraduateTerm("previous", current.previous().label), GraduateTerm("current", current.label))
+        val term = terms.firstOrNull { it.id == (termId ?: "current") } ?: throw SchoolException("考试学期不可用，请重新选择")
+        val days = if (term.id == "current") 7 else -180
+        val date = formatBeijing(System.currentTimeMillis() + days * 86_400_000L, "yyyy-MM-dd")
+        return GraduateExams(term, terms, "current", listOf(AcademicExam("学术英语", date, "09:00–11:00",
+            "教学楼 305", "", "", courseCode = "S995100502", zone = "A区")))
+    }
     override fun schedule(termId: String?): GraduateSchedule {
         val current = currentTerm()
         val terms = listOf(GraduateTerm("previous", current.previous().label), GraduateTerm("current", current.label))

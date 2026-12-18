@@ -19,9 +19,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import java.math.BigDecimal
 
 internal data class NetworkState(
     val busy: Boolean = false, val status: NetworkStatus? = null, val flow: NetworkFlow? = null,
+    val balance: BigDecimal? = null,
     val devices: List<NetworkDevice>? = null, val error: String? = null, val message: String? = null,
     val captcha: ByteArray? = null, val captchaText: String = "",
     val from: String = formatBeijing(System.currentTimeMillis() - 6 * 86_400_000L, "yyyy-MM-dd"),
@@ -29,7 +31,7 @@ internal data class NetworkState(
     val records: List<NetworkLog>? = null, val total: Int = 0, val more: Boolean = false,
 )
 
-internal class NetworkController(school: SchoolClient, private val scope: CoroutineScope) {
+internal class NetworkController(private val school: SchoolClient, private val scope: CoroutineScope) {
     val isDemo = school.isDemo
     private val api: NetworkApi = school.networkApi()
     private val mutable = MutableStateFlow(NetworkState())
@@ -48,15 +50,21 @@ internal class NetworkController(school: SchoolClient, private val scope: Corout
 
     fun refresh() = request({
         val status = api.status()
-        status to runCatching { api.overview() }
-    }) { (status, result) ->
+        Triple(status, runCatching { api.overview() }, runCatching { school.networkBalance() })
+    }) { (status, result, balance) ->
         val data = result.getOrNull()
         val errors = listOfNotNull(result.exceptionOrNull(), data?.first?.exceptionOrNull(), data?.second?.exceptionOrNull())
         val error = errors.firstOrNull { it is NetworkCaptcha } ?: errors.firstOrNull()
         mutable.update { it.copy(status = status, flow = data?.first?.getOrNull() ?: it.flow,
+            balance = balance.getOrNull(),
             devices = data?.second?.getOrNull() ?: it.devices,
             captcha = (error as? NetworkCaptcha)?.image ?: it.captcha,
-            error = when (error) { is NetworkCaptcha -> "请输入学校验证码"; is SchoolException -> error.message; null -> null; else -> "无法读取校园网信息，请重试" }) }
+            error = when (error) {
+                is NetworkCaptcha -> "请输入学校验证码"
+                is SchoolException -> error.message
+                null -> if (balance.isFailure) "无法读取校园网余额，请刷新后重试" else null
+                else -> "无法读取校园网信息，请重试"
+            }) }
     }
 
     fun captchaText(value: String) = mutable.update { it.copy(captchaText = value) }

@@ -23,6 +23,7 @@ import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.math.BigDecimal
 
 @RunWith(AndroidJUnit4::class)
 class HomePrivacyTest {
@@ -37,9 +38,11 @@ class HomePrivacyTest {
             option("roomid", "201", "room", "201"))
         var state by mutableStateOf(CampusState(initialized = true, signedIn = true, room = room))
         var flow by mutableStateOf<NetworkFlow?>(null)
+        var networkBalance by mutableStateOf<BigDecimal?>(null)
         compose.setContent {
             CampusTheme {
-                HomeScreen(state, openElectricity = {}, openCard = {}, togglePrivacy = { state = state.copy(privateBalance = !state.privateBalance) }, networkFlow = flow)
+                HomeScreen(state, openElectricity = {}, openCard = {}, togglePrivacy = { state = state.copy(privateBalance = !state.privateBalance) },
+                    networkFlow = flow, networkBalance = networkBalance)
             }
         }
         compose.onAllNodesWithText("****").assertCountEquals(1)
@@ -65,5 +68,17 @@ class HomePrivacyTest {
         compose.onNodeWithText("¥45.67").assertDoesNotExist()
         compose.onNodeWithText("19 元").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("12.50 GB").performScrollTo().assertIsDisplayed()
+        compose.runOnUiThread { networkBalance = BigDecimal("20.00") }
+        compose.onNodeWithText("12.50 GB").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("20.00 元").assertDoesNotExist()
+        compose.runOnUiThread { flow = NetworkFlow(0.0, 15000.0, "") }
+        compose.onNodeWithText("校园网余额").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("20.00 元").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("剩余流量").assertDoesNotExist()
+        compose.runOnUiThread { networkBalance = BigDecimal.ZERO }
+        compose.onNodeWithText("0.00 元").performScrollTo().assertIsDisplayed()
+        compose.runOnUiThread { flow = NetworkFlow(4.5, 14995.5, "") }
+        compose.onNodeWithText("剩余流量").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("4.5 MB").performScrollTo().assertIsDisplayed()
     }
 }

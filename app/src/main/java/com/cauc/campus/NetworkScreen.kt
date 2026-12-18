@@ -38,12 +38,25 @@ import androidx.compose.ui.unit.dp
 import com.cauc.campus.data.NetworkDevice
 import com.cauc.campus.data.beijingTime
 import com.cauc.campus.data.formatBeijing
+import java.math.BigDecimal
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-internal fun flowText(mb: Double): String = if (mb >= 1000) String.format(Locale.ROOT, "%.2f GB", mb / 1000) else String.format(Locale.ROOT, "%.1f MB", mb)
+internal fun flowText(mb: Double): String = when {
+    mb >= 1000 -> String.format(Locale.ROOT, "%.2f GB", mb / 1000)
+    mb > 0 && mb < 0.1 -> "<0.1 MB"
+    else -> String.format(Locale.ROOT, "%.1f MB", mb)
+}
+
+internal fun networkBalanceText(balance: BigDecimal): String = String.format(Locale.ROOT, "%.2f 元", balance)
+
+internal fun networkDescriptionText(description: String): String {
+    val rate = Regex("(\\d+(?:\\.\\d+)?)\\s*元\\s*/\\s*MB?\\s*[,，]\\s*(20|40)", RegexOption.IGNORE_CASE)
+        .matchEntire(description.trim())
+    return rate?.let { "套餐标称费率 ${it.groupValues[1]} 元/MB · 每月免费流量 ${it.groupValues[2]} GB" } ?: description
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,14 +112,17 @@ internal fun NetworkScreen(controller: NetworkController) {
             }
         }
         TextButton(onClick = controller::refresh, enabled = !state.busy) { Text(stringResource(R.string.refresh)) }
-        state.flow?.let { flow -> Card(Modifier.fillMaxWidth()) {
+        Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.network_flow), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.network_flow_left) + "  " + flowText(flow.leftMb), fontWeight = FontWeight.Medium)
-                flow.usedMb?.let { Text(stringResource(R.string.network_flow_used) + "  " + flowText(it)) }
-                if (flow.description.isNotBlank()) Text(flow.description, style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.network_flow_left) + "  " + (state.flow?.leftMb?.let(::flowText) ?: "—"), fontWeight = FontWeight.Medium)
+                state.flow?.usedMb?.let { Text(stringResource(R.string.network_flow_used) + "  " + flowText(it)) }
+                Text(stringResource(R.string.network_balance) + "  " + (state.balance?.let(::networkBalanceText) ?: "—"), fontWeight = FontWeight.Medium)
+                state.flow?.description?.takeIf { it.isNotBlank() }?.let {
+                    Text(networkDescriptionText(it), style = MaterialTheme.typography.bodySmall)
+                }
             }
-        } }
+        }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.network_devices), style = MaterialTheme.typography.titleMedium)

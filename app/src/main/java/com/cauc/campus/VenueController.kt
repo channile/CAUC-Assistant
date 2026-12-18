@@ -40,10 +40,16 @@ internal class VenueController(private val context: Context, private val school:
     private val scope: CoroutineScope, initialOrdersPage: Boolean = false) {
     val isDemo = school.isDemo
     private val api: VenueApi = school.venueApi()
-    private val mutable = MutableStateFlow(VenueState(phone = if (isDemo) "13800000000" else VenueTasks.phone(context, sid)))
+    private val mutable = MutableStateFlow(VenueState(phone = if (isDemo) "13800000000" else ""))
     val state = mutable.asStateFlow()
 
-    init { refreshTask(); if (initialOrdersPage) openOrders() else loadCampuses() }
+    init {
+        if (!isDemo) scope.launch(Dispatchers.IO) {
+            val saved = VenueTasks.phone(context, sid)
+            if (saved.isNotEmpty()) mutable.update { if (it.phone.isEmpty()) it.copy(phone = saved) else it }
+        }
+        if (initialOrdersPage) openOrders() else loadCampuses()
+    }
 
     private fun <T> request(block: () -> T, onSuccess: (T) -> Unit) {
         if (state.value.busy) return
@@ -58,13 +64,18 @@ internal class VenueController(private val context: Context, private val school:
         }
     }
 
-    fun loadCampuses() = request({ api.campuses() }) { campuses ->
+    fun loadCampuses() = request({
         val current = state.value
+        val campuses = api.campuses()
         val available = campuses.filter { current.sport in it.categories }
         val campus = available.firstOrNull { it.id == current.campus?.id } ?: available.firstOrNull()
-        mutable.update { it.copy(campuses = campuses, campus = campus, places = emptyList(), selected = null,
-            message = if (campus == null) "暂无${current.sport.category}场馆" else null) }
-        if (campus != null) scope.launch { while (state.value.busy) kotlinx.coroutines.yield(); refresh() }
+        val places = runCatching { if (campus == null) emptyList() else api.availability(campus, current.sport, current.date) }
+        Triple(campuses, campus, places)
+    }) { (campuses, campus, places) ->
+        // 首屏一次更新校区和场次，场次读取失败时仍可切换校区。
+        mutable.update { it.copy(campuses = campuses, campus = campus, places = places.getOrDefault(emptyList()), selected = null,
+            message = if (campus == null) "暂无${it.sport.category}场馆" else null) }
+        places.getOrThrow()
     }
     fun sport(value: VenueSport) {
         val current = state.value
@@ -127,6 +138,10 @@ internal class VenueController(private val context: Context, private val school:
     }
     fun refreshTask() {
         if (isDemo) return
+        scope.launch(Dispatchers.IO) { readTask() }
+    }
+
+    private fun readTask() {
         val task = runCatching { VenueTasks.status(context, sid) }.getOrNull() ?: return
         val status = task.optString("status")
         val description = if (status.isBlank()) "" else "${task.optString("venue")} · ${task.optString("court")}\n${task.optString("date")} ${task.optString("start")}–${task.optString("end")}\n北京时间 ${task.optString("runTime")} · ${task.optString("message")}" 

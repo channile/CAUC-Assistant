@@ -55,7 +55,16 @@ internal data class VenueSlot(
     val bookable: Boolean, val schedulable: Boolean, val remaining: Int?,
 )
 internal data class VenueCourt(val id: String, val name: String, val slots: List<VenueSlot>)
-internal data class VenuePlace(val id: String, val name: String, val address: String, val deadline: Int, val courts: List<VenueCourt>, val error: Boolean = false)
+internal data class VenueTimeRow(val start: String, val end: String, val slots: List<VenueSlot?>)
+internal data class VenuePlace(val id: String, val name: String, val address: String, val deadline: Int, val courts: List<VenueCourt>, val error: Boolean = false) {
+    // 读取场馆时按时间对齐各列，缺少时段的场地保留空位。
+    val rows: List<VenueTimeRow> = run {
+        val columns = courts.map { court -> court.slots.associateBy { it.start to it.end } }
+        columns.flatMap { it.keys }.distinct().sortedBy { it.first }.map { time ->
+            VenueTimeRow(time.first, time.second, columns.map { it[time] })
+        }
+    }
+}
 internal data class VenueSelection(val place: VenuePlace, val court: VenueCourt, val slot: VenueSlot, val date: String) {
     fun json(): JSONObject = JSONObject().put("venueId", place.id).put("venue", place.name)
         .put("courtId", court.id).put("court", court.name).put("date", date)
