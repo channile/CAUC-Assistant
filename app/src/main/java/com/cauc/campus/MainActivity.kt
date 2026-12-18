@@ -321,7 +321,7 @@ private fun MainActivity.MainScreen(state: CampusState, viewModel: CampusViewMod
                         state.cardPage -> CampusCardScreen(state, viewModel::refreshCard, viewModel::loadMoreCardTransactions, viewModel::reportCardLost)
                         state.reservationsPage != null -> ReservationsScreen(state.reservationsPage, viewModel.venueController, viewModel.shuttleController,
                             viewModel::openReservations)
-                        state.venuePage -> viewModel.venueController?.let { VenueScreen(it) }
+                        state.venuePage -> viewModel.venueController?.let { VenueScreen(it) { viewModel.openReservations() } }
                         state.networkPage -> viewModel.networkController?.let { NetworkScreen(it) }
                         state.campusServicePage == CampusServicePage.SHUTTLE -> viewModel.shuttleController?.let {
                             ShuttleScreen(it, state.demo) { viewModel.openReservations() }

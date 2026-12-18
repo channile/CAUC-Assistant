@@ -29,6 +29,7 @@ internal data class VenueState(
     val campuses: List<VenueCampus> = emptyList(), val campus: VenueCampus? = null,
     val places: List<VenuePlace> = emptyList(), val selected: VenueSelection? = null,
     val phone: String = "", val busy: Boolean = false, val message: String? = null,
+    val bookingSuccess: String? = null,
     val task: String = "", val taskPending: Boolean = false, val taskRunning: Boolean = false,
     val orderCheckRequired: Boolean = false,
     val orders: List<VenueOrder> = emptyList(),
@@ -57,7 +58,7 @@ internal class VenueController(private val context: Context, private val school:
 
     private fun <T> request(block: () -> T, onSuccess: (T) -> Unit) {
         if (state.value.busy) return
-        mutable.update { it.copy(busy = true, message = null) }
+        mutable.update { it.copy(busy = true, message = null, bookingSuccess = null) }
         scope.launch {
             try { onSuccess(withContext(Dispatchers.IO) { block() }) }
             catch (e: Exception) { mutable.update { it.copy(message = when (e) {
@@ -107,7 +108,7 @@ internal class VenueController(private val context: Context, private val school:
     }
     fun select(value: VenueSelection) {
         if (state.value.busy || (!value.slot.bookable && !value.slot.schedulable)) return
-        mutable.update { it.copy(selected = if (it.selected == value) null else value, message = null) }
+        mutable.update { it.copy(selected = if (it.selected == value) null else value, message = null, bookingSuccess = null) }
     }
     fun phone(value: String) = mutable.update { it.copy(phone = value) }
     fun submit(scheduled: Boolean, runTime: String, calendar: Boolean) {
@@ -131,18 +132,22 @@ internal class VenueController(private val context: Context, private val school:
             if (scheduled) {
                 booking.put("runTime", runTime)
                 VenueTasks.schedule(context, booking, JSONObject().put("phone", phone).put("session", school.venueSession()).put("venueToken", api.savedToken()))
-                "定时预约已设置"
+                "定时预约已设置" to false
             } else {
                 val result = api.book(booking, phone)
                 if (!isDemo && result.status == "uncertain") VenueTasks.requireOrderCheck(context, sid)
                 val message = if (!isDemo && result.status == "success" && calendar && !VenueCalendar.add(context, booking, result))
                     "预约成功，未能添加到日历" else result.message
-                bookingMessage(result.status, message)
+                message to (result.status == "success")
             }
-        }) { message -> mutable.update { it.copy(message = message, selected = null) }; refreshTask() }
+        }) { (message, success) ->
+            mutable.update {
+                if (success) it.copy(bookingSuccess = message, selected = null)
+                else it.copy(message = message, selected = null)
+            }
+            refreshTask()
+        }
     }
-    private fun bookingMessage(status: String, message: String): String =
-        if (status == "success") "$message。${context.getString(R.string.venue_view_orders)}" else message
 
     fun refreshTask() {
         if (isDemo) return
@@ -152,10 +157,10 @@ internal class VenueController(private val context: Context, private val school:
     private fun readTask() {
         val task = runCatching { VenueTasks.status(context, sid) }.getOrNull() ?: return
         val status = task.optString("status")
-        val result = bookingMessage(status, task.optString("message"))
+        val result = task.optString("message")
         val description = if (status.isBlank()) "" else "${task.optString("venue")} · ${task.optString("court")}\n${task.optString("date")} ${task.optString("start")}–${task.optString("end")}\n北京时间 ${task.optString("runTime")} · $result"
         mutable.update { it.copy(task = description, taskPending = status == "pending", taskRunning = status == "running",
-            message = if (status == "success" && (it.taskPending || it.taskRunning)) result else it.message,
+            bookingSuccess = if (status == "success" && (it.taskPending || it.taskRunning)) result else it.bookingSuccess,
             orderCheckRequired = VenueTasks.orderCheckRequired(context, sid)) }
     }
     fun cancelTask() {

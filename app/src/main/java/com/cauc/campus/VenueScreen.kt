@@ -18,6 +18,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -104,7 +105,7 @@ import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun VenueScreen(controller: VenueController) {
+internal fun VenueScreen(controller: VenueController, onOpenOrders: () -> Unit = {}) {
     val state by controller.state.collectAsState()
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -196,29 +197,32 @@ internal fun VenueScreen(controller: VenueController) {
             TextButton(onClick = { controller.cancelTask(); cancelTask = false }) { Text(stringResource(R.string.confirm)) }
         }, dismissButton = { TextButton(onClick = { cancelTask = false }) { Text(stringResource(R.string.cancel)) } })
     val width = Modifier.widthIn(max = 720.dp).fillMaxWidth()
-    Column(width.fillMaxHeight()) {
-        RefreshBox(state.busy, controller::refresh, Modifier.weight(1f)) {
-            VenueSchedule(state, controller, Modifier.fillMaxSize(), showNotificationHint = !controller.isDemo && !notifications,
-                onDate = { dateDialog = true }, onCancelTask = { cancelTask = true })
-        }
-        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (state.orderCheckRequired || state.message != null || choice != null) {
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 3.dp) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (state.orderCheckRequired) Text(stringResource(R.string.venue_check_orders), color = MaterialTheme.colorScheme.error)
-                    else state.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-                    if (choice != null) VenueActions(choice, enabled = !state.busy && !state.orderCheckRequired,
-                        canSchedule = exact || controller.isDemo, onClear = { controller.select(choice) },
-                        onBook = { confirm = false },
-                        onSchedule = {
-                            runTime = formatBeijing(maxOf(System.currentTimeMillis() + 60_000, choice.slot.firstTrigger), "HH:mm")
-                            confirm = true
-                        },
-                        onPermission = { context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))) })
+    Box(width.fillMaxHeight()) {
+        Column(Modifier.fillMaxSize()) {
+            RefreshBox(state.busy, controller::refresh, Modifier.weight(1f)) {
+                VenueSchedule(state, controller, Modifier.fillMaxSize(), showNotificationHint = !controller.isDemo && !notifications,
+                    onDate = { dateDialog = true }, onCancelTask = { cancelTask = true })
+            }
+            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (state.orderCheckRequired || state.message != null || choice != null) {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 3.dp) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (state.orderCheckRequired) Text(stringResource(R.string.venue_check_orders), color = MaterialTheme.colorScheme.error)
+                        else state.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+                        if (choice != null) VenueActions(choice, enabled = !state.busy && !state.orderCheckRequired,
+                            canSchedule = exact || controller.isDemo, onClear = { controller.select(choice) },
+                            onBook = { confirm = false },
+                            onSchedule = {
+                                runTime = formatBeijing(maxOf(System.currentTimeMillis() + 60_000, choice.slot.firstTrigger), "HH:mm")
+                                confirm = true
+                            },
+                            onPermission = { context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))) })
+                    }
                 }
             }
         }
+        BookingSnackbar(state.bookingSuccess, onOpenOrders)
     }
 }
 

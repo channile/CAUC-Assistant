@@ -49,7 +49,8 @@ class VenueScreenTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val school = SchoolClient.fromVenueSession(JSONObject().put("portalToken", "test"), ScreenSchool())
         val controller = VenueController(context, school, "booking-test", CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
-        compose.setContent { CampusTheme { VenueScreen(controller) } }
+        var opened = false
+        compose.setContent { CampusTheme { VenueScreen(controller) { opened = true } } }
         compose.waitUntil(15_000) { controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
         compose.onNodeWithText("明天").performClick()
         compose.waitUntil(15_000) { controller.state.value.places.isNotEmpty() && !controller.state.value.busy }
@@ -57,8 +58,10 @@ class VenueScreenTest {
         compose.onNodeWithText("立即预约").performClick()
         compose.runOnIdle { controller.phone("13800000000") }
         compose.onNodeWithText("确认提交").performClick()
-        compose.waitUntil(15_000) { !controller.state.value.busy && controller.state.value.message != null }
-        compose.onNodeWithText("预约成功。请前往「我的」→「我的预约」查看详情。").assertIsDisplayed()
+        compose.waitUntil(15_000) { !controller.state.value.busy && controller.state.value.bookingSuccess != null }
+        compose.onNodeWithText("预约成功").assertIsDisplayed()
+        compose.onNodeWithText("我的预约").performClick()
+        compose.runOnIdle { check(opened) }
     }
 
     @Test fun wideScheduleLoadsDistantCourtsAsTheHeaderScrolls() {
